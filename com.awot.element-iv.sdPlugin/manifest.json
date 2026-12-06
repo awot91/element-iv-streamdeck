@@ -1,0 +1,304 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.awot.element-iv",
+  "Name": "Element IV",
+  "Version": "1.6.3.0",
+  "Author": "Awot",
+  "Description": "Control a JDS Labs Element IV from Stream Deck: volume dial, headphones/speakers switch, mute, loudness, crossfeed, DAC filter, LED, EQ profiles, plus raw JSON commands.",
+  "Category": "Element IV",
+  "CategoryIcon": "imgs/plugin/category-icon",
+  "Icon": "imgs/plugin/marketplace",
+  "CodePath": "bin/plugin.js",
+  "SDKVersion": 3,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    },
+    {
+      "Platform": "mac",
+      "MinimumVersion": "13"
+    }
+  ],
+  "Nodejs": {
+    "Version": "24",
+    "Debug": "enabled"
+  },
+  "Actions": [
+    {
+      "Name": "Volume",
+      "UUID": "com.awot.element-iv.volume",
+      "Icon": "imgs/actions/volume/icon",
+      "Tooltip": "Turn the dial to change the Element IV volume. Press or tap to re-read it from the device.",
+      "Controllers": [
+        "Encoder"
+      ],
+      "Encoder": {
+        "layout": "layouts/volume.json",
+        "Icon": "imgs/actions/volume/encoder",
+        "TriggerDescription": {
+          "Rotate": "Volume up / down",
+          "Push": "Re-read volume",
+          "Touch": "Re-read volume"
+        }
+      },
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "PropertyInspectorPath": "ui/volume.html",
+      "States": [
+        {
+          "Image": "imgs/actions/volume/key"
+        }
+      ]
+    },
+    {
+      "Name": "Output",
+      "UUID": "com.awot.element-iv.output",
+      "Icon": "imgs/actions/output/icon",
+      "Tooltip": "Switch between headphones and the RCA speakers. Turns the new output down to a safe level first (headphones: -40 dB by default).",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/output/headphones",
+          "Name": "Headphones",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        },
+        {
+          "Image": "imgs/actions/output/speakers",
+          "Name": "Speakers",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "PropertyInspectorPath": "ui/key.html"
+    },
+    {
+      "Name": "Input",
+      "UUID": "com.awot.element-iv.input",
+      "Icon": "imgs/actions/input/icon",
+      "Tooltip": "Switch the source between USB and optical (S/PDIF). Shows which one is live.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/input/usb",
+          "Name": "USB",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        },
+        {
+          "Image": "imgs/actions/input/optical",
+          "Name": "Optical",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "PropertyInspectorPath": "ui/key.html"
+    },
+    {
+      "Name": "Mute",
+      "UUID": "com.awot.element-iv.mute",
+      "Icon": "imgs/actions/mute/icon",
+      "Tooltip": "Mute / unmute the active output. Uses the Output Offset so your volume setting is untouched; not written to flash.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/mute/unmuted",
+          "Name": "Unmuted",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        },
+        {
+          "Image": "imgs/actions/mute/muted",
+          "Name": "Muted",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "PropertyInspectorPath": "ui/key.html"
+    },
+    {
+      "Name": "Loudness",
+      "UUID": "com.awot.element-iv.loudness",
+      "Icon": "imgs/actions/loudness/icon",
+      "Tooltip": "Loudness compensation on/off for the active output.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/loudness/off",
+          "Name": "Off",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        },
+        {
+          "Image": "imgs/actions/loudness/on",
+          "Name": "On",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "PropertyInspectorPath": "ui/key.html"
+    },
+    {
+      "Name": "Crossfeed",
+      "UUID": "com.awot.element-iv.crossfeed",
+      "Icon": "imgs/actions/crossfeed/icon",
+      "Tooltip": "Crossfeed on/off for the active output (headphones).",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/crossfeed/off",
+          "Name": "Off",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        },
+        {
+          "Image": "imgs/actions/crossfeed/on",
+          "Name": "On",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "PropertyInspectorPath": "ui/key.html"
+    },
+    {
+      "Name": "DAC Filter",
+      "UUID": "com.awot.element-iv.dac-filter",
+      "Icon": "imgs/actions/dac-filter/icon",
+      "Tooltip": "Cycles the DAC reconstruction filter: fast roll-off → slow roll-off → minimum phase.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/dac-filter/fast",
+          "Name": "Fast roll-off",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        },
+        {
+          "Image": "imgs/actions/dac-filter/slow",
+          "Name": "Slow roll-off",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        },
+        {
+          "Image": "imgs/actions/dac-filter/minphase",
+          "Name": "Minimum phase",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "PropertyInspectorPath": "ui/key.html"
+    },
+    {
+      "Name": "LED",
+      "UUID": "com.awot.element-iv.led",
+      "Icon": "imgs/actions/led/icon",
+      "Tooltip": "Front LED on/off.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/led/on",
+          "Name": "On",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        },
+        {
+          "Image": "imgs/actions/led/off",
+          "Name": "Off",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "PropertyInspectorPath": "ui/key.html"
+    },
+    {
+      "Name": "EQ Profile",
+      "UUID": "com.awot.element-iv.profile",
+      "Icon": "imgs/actions/profile/icon",
+      "Tooltip": "Activate an EQ profile stored on the Element IV. Lights up while that profile is active.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "UserTitleEnabled": false,
+      "PropertyInspectorPath": "ui/key.html",
+      "States": [
+        {
+          "Image": "imgs/actions/profile/inactive",
+          "Name": "Inactive",
+          "TitleAlignment": "middle",
+          "FontSize": 11
+        },
+        {
+          "Image": "imgs/actions/profile/active",
+          "Name": "Active",
+          "TitleAlignment": "middle",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "Name": "Set Volume",
+      "UUID": "com.awot.element-iv.set-volume",
+      "Icon": "imgs/actions/set-volume/icon",
+      "Tooltip": "Jump to an exact volume (never above 0 dB). Handy before plugging in IEMs.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "ui/key.html",
+      "States": [
+        {
+          "Image": "imgs/actions/set-volume/key",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "Name": "Send JSON",
+      "UUID": "com.awot.element-iv.send-json",
+      "Icon": "imgs/actions/send-json/icon",
+      "Tooltip": "Send any command from the JDS Labs JSON protocol. The reply is saved to last-response.json in the plugin folder.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "ui/key.html",
+      "States": [
+        {
+          "Image": "imgs/actions/send-json/key",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    }
+  ]
+}

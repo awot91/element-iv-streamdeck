@@ -1,0 +1,74 @@
+// Key images for the settings keys: the symbol lifted off its tile, drawn on the
+// background the user chose (black, the Stream Deck app's key background, a colour,
+// a picture), or a picture of the user's own per state.
+//
+// Settings: { background: "tile"|"black"|"app"|"color"|"image"|"own", bgColor, bgImage, img0, img1, img2 }
+// "tile" (the default) means the plugin's own key images, untouched.
+
+import { stat } from "node:fs/promises";
+import path from "node:path";
+import { appBackgroundFile } from "./app-profiles.js";
+import { blank, crop, loadRaster, over, parseHexColor, resizeCover, toDataUrl } from "./raster.js";
+import { cleanPath } from "./strip-background.js";
+
+export const KEY_PX = 144; // @2x; the app scales it to the key
+const KEY_COLUMNS = 4, KEY_ROWS = 2; // Stream Deck +
+const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
+
+const glyphCache = new Map();
+const rasterCache = new Map();
+
+async function cachedRaster(file) {
+  const info = await stat(file).catch(() => null);
+  if (!info?.isFile()) throw new Error(`Picture not found: ${file}`);
+  if (info.size > MAX_IMAGE_BYTES) throw new Error(`Picture is ${(info.size / 1048576).toFixed(1)} MB; keep it under 3 MB`);
+  const key = `${file}:${info.mtimeMs}`;
+  if (!rasterCache.has(key)) {
+    if (rasterCache.size > 40) rasterCache.clear();
+    rasterCache.set(key, await loadRaster(file));
+  }
+  return rasterCache.get(key);
+}
+
+async function glyph(file) {
+  if (!glyphCache.has(file)) glyphCache.set(file, await loadRaster(file));
+  return glyphCache.get(file);
+}
+
+/** The slice of the app's key background under key (column,row), or null when none is set. */
+async function appKeySlice(ctx) {
+  const file = await appBackgroundFile({ ...ctx, controller: "Keypad" });
+  if (!file) return null;
+  const img = await cachedRaster(file);
+  // The app's picture spans the whole key area; take this key's cell of it.
+  const cw = img.width / KEY_COLUMNS, ch = img.height / KEY_ROWS;
+  const cell = crop(img, Math.round(ctx.column * cw), Math.round(ctx.row * ch), Math.round(cw), Math.round(ch));
+  return resizeCover(cell, KEY_PX, KEY_PX);
+}
+
+/**
+ * Data URL for one state of a key, or null to show the plugin's own image.
+ * `ctx` = { pluginDir, actionUuid, column, row, deviceId, settings }.
+ */
+export async function keyImageFor(settings = {}, stateIndex = 0, glyphFile = null, ctx = {}) {
+  const kind = settings.background ?? "tile";
+  if (kind === "own") {
+    const file = cleanPath(settings[`img${stateIndex}`]);
+    if (!file) return null; // no picture for this state: the plugin's own image
+    return toDataUrl(resizeCover(await cachedRaster(file), KEY_PX, KEY_PX));
+  }
+  if (kind === "tile" || !glyphFile) return null;
+  let base;
+  if (kind === "black") base = blank(KEY_PX, KEY_PX, [0, 0, 0, 255]);
+  else if (kind === "color") base = blank(KEY_PX, KEY_PX, [...(parseHexColor(settings.bgColor) ?? [0, 0, 0]), 255]);
+  else if (kind === "image") base = resizeCover(await cachedRaster(cleanPath(settings.bgImage) || "(none)"), KEY_PX, KEY_PX);
+  else if (kind === "app") base = (await appKeySlice(ctx)) ?? blank(KEY_PX, KEY_PX); // transparent: the app's own background shows
+  else return null;
+  over(base, await glyph(glyphFile));
+  return toDataUrl(base);
+}
+
+/** True when the look depends on the app's files and should be re-checked now and then. */
+export const followsApp = (settings = {}) => (settings.background ?? "tile") === "app";
+
+export { path };

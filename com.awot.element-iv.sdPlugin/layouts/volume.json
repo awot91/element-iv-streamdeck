@@ -1,0 +1,68 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+  "id": "com.awot.element-iv.volume",
+  "items": [
+    {
+      "key": "bg",
+      "type": "pixmap",
+      "rect": [
+        0,
+        0,
+        200,
+        100
+      ],
+      "zOrder": 0,
+      "value": ""
+    },
+    {
+      "key": "label",
+      "type": "text",
+      "rect": [
+        8,
+        6,
+        184,
+        28
+      ],
+      "zOrder": 1,
+      "font": {
+        "size": 20,
+        "weight": 600
+      },
+      "alignment": "center",
+      "color": "#ffffff",
+      "value": ""
+    },
+    {
+      "key": "value",
+      "type": "text",
+      "rect": [
+        8,
+        36,
+        184,
+        32
+      ],
+      "zOrder": 1,
+      "font": {
+        "size": 22,
+        "weight": 600
+      },
+      "alignment": "center",
+      "text-overflow": "ellipsis",
+      "value": ""
+    },
+    {
+      "key": "indicator",
+      "type": "bar",
+      "rect": [
+        24,
+        78,
+        152,
+        12
+      ],
+      "zOrder": 1,
+      "subtype": 4,
+      "border_w": 0,
+      "value": 0
+    }
+  ]
+}

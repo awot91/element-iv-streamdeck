@@ -1,0 +1,10 @@
+# installed by `npm install` inside the plugin folder (see README)
+com.awot.element-iv.sdPlugin/node_modules/
+# written by the plugin while it runs
+com.awot.element-iv.sdPlugin/logs/
+com.awot.element-iv.sdPlugin/capabilities.json
+com.awot.element-iv.sdPlugin/last-response.json
+logs/
+__pycache__/
+.DS_Store
+*.zip

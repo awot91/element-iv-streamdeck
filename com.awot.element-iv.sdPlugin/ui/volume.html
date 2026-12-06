@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <script src="https://sdpi-components.dev/releases/v3/sdpi-components.js"></script>
+    <style>
+      .note { color: #9a9a9a; font-size: 11px; margin: 10px 10px 4px; line-height: 1.4; }
+      .heading { color: #c8c8c8; font-size: 11px; font-weight: 600; margin: 16px 10px 2px; text-transform: uppercase; letter-spacing: 0.04em; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <sdpi-item label="Output">
+      <sdpi-select setting="mode" placeholder="Active output (default)">
+        <option value="auto">Active output (follows the Output key / knob button)</option>
+        <option value="Headphone">Headphone, always</option>
+        <option value="RCA">RCA / speakers, always</option>
+      </sdpi-select>
+    </sdpi-item>
+
+    <sdpi-item label="dB per tick">
+      <sdpi-select setting="step" placeholder="1 dB (default)">
+        <option value="0.5">0.5 dB</option>
+        <option value="1">1 dB</option>
+        <option value="2">2 dB</option>
+        <option value="3">3 dB</option>
+      </sdpi-select>
+    </sdpi-item>
+
+    <sdpi-item label="Ceiling">
+      <sdpi-select setting="maxVolume" placeholder="0 dB (default)">
+        <option value="-30">-30 dB</option>
+        <option value="-20">-20 dB</option>
+        <option value="-10">-10 dB</option>
+        <option value="0">0 dB (top of low gain)</option>
+        <option value="14">+14 dB (no limit)</option>
+      </sdpi-select>
+    </sdpi-item>
+    <div class="note">The dial will not turn the volume above the ceiling. Volume below the ceiling is always allowed.</div>
+
+    <div class="heading">Touch strip</div>
+
+    <sdpi-item label="Background">
+      <sdpi-select setting="background" placeholder="Stream Deck app background (default)">
+        <option value="app">Stream Deck app background</option>
+        <option value="black">Black</option>
+        <option value="tile">Dark key tile (matches the keys)</option>
+        <option value="color">Solid colour</option>
+        <option value="image">Picture</option>
+      </sdpi-select>
+    </sdpi-item>
+
+    <div id="bg-app" hidden>
+      <div class="note">Shows the touch-strip background set in the Stream Deck app (right-click the strip → Set Background), the part under this dial. With none set, the strip is black.</div>
+    </div>
+
+    <div id="bg-color" hidden>
+      <sdpi-item label="Colour">
+        <sdpi-color setting="bgColor"></sdpi-color>
+      </sdpi-item>
+    </div>
+
+    <div id="bg-image" hidden>
+      <sdpi-item label="Picture">
+        <sdpi-file setting="bgImage" accept=".png,.jpg,.jpeg,.gif,.svg,.webp" label="Choose picture…"></sdpi-file>
+      </sdpi-item>
+      <div class="note">The strip segment is 200 × 100 px (2:1). A picture of that size, or 400 × 200, shows best; other shapes are scaled to fit. Keep it under 1.5 MB.</div>
+    </div>
+
+    <script>
+      // Show only the control that goes with the chosen background.
+      const bgSelect = document.querySelector('sdpi-select[setting="background"]');
+      const showBg = () => {
+        const v = bgSelect.value || "app";
+        document.getElementById("bg-app").hidden = v !== "app";
+        document.getElementById("bg-color").hidden = v !== "color";
+        document.getElementById("bg-image").hidden = v !== "image";
+      };
+      bgSelect.addEventListener("valuechange", showBg);
+      bgSelect.addEventListener("change", showBg);
+      // Settings arrive a moment after load; look a few times until they have.
+      let polls = 0;
+      const poll = setInterval(() => { showBg(); if (++polls > 20) clearInterval(poll); }, 100);
+    </script>
+
+    <div class="heading">Connection (shared by all Element IV actions)</div>
+
+    <sdpi-item label="COM port">
+      <sdpi-select setting="port" global datasource="getPorts" loading="Scanning ports…" show-refresh></sdpi-select>
+    </sdpi-item>
+
+    <sdpi-item label="Keep port open">
+      <sdpi-checkbox setting="holdPort" global label="Faster, but blocks JDS Labs Core while Stream Deck runs"></sdpi-checkbox>
+    </sdpi-item>
+
+    <sdpi-item label="Sync display">
+      <sdpi-select setting="pollSeconds" global placeholder="Only after deck changes (default)">
+        <option value="0">Only after deck changes</option>
+        <option value="2">Every 2 s (keeps port open)</option>
+        <option value="5">Every 5 s (keeps port open)</option>
+        <option value="10">Every 10 s (keeps port open)</option>
+      </sdpi-select>
+    </sdpi-item>
+    <div class="note">
+      The Element IV does not push changes, so turns of its physical knob only show up here after a sync.
+      Press the dial or tap the strip to re-read the volume at any time.
+    </div>
+  </body>
+</html>
