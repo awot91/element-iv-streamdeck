@@ -25,7 +25,7 @@ The COM port, "keep port open" and "sync display" options are global and live on
 
 Every key has a **Look → Background** setting on its panel: the plugin's own key (default), the key background set in the Stream Deck app with the key's symbol on top, the symbol on black, on a colour, or on a picture (PNG/JPEG), or your own picture per state (one file picker per state; a state without a picture keeps the plugin's image). The plugin reads the app's backgrounds from its profile files (`ProfilesV3`) and re-checks them every few seconds, so a background changed in the app shows up on its own.
 
-The setting keys re-read the device after every press, so they stay right when you change things in Core or with the knob. With "sync display" on they also refresh on that interval.
+The setting keys re-read the device after every press, so they stay right when you change things in Core or with the knob. With "sync display" on they also refresh on that interval. A press that works shows nothing extra (the key's own state is the confirmation); only a failure puts the Stream Deck app's warning triangle on the key, and the reason is in the log.
 
 ### What the keys look like
 

@@ -428,6 +428,8 @@ class KeyLook {
  * every change, so it stays right even when the setting is changed in Core or on
  * the knob.
  */
+// Keys show nothing on success (the key's own state and the strip already reflect the
+// result); only a failure is flagged, with the Stream Deck app's warning overlay.
 class SettingKey extends SingletonAction {
   #settings = new Map(); // action id → settings as the app stores them
   #look;
@@ -522,7 +524,6 @@ class SettingKey extends SingletonAction {
       await device.applySettings(patch, this.method());
       await getConfig(true);
       await renderAllSettingKeys();
-      await ev.action.showOk();
     } catch (err) {
       log.error(`${this.spec.name} failed: ${err?.message ?? err}`);
       await ev.action.showAlert();
@@ -716,7 +717,6 @@ class ProfileKey extends SingletonAction {
       await device.activateProfile(id);
       await refreshProfiles(true);
       await this.renderAll();
-      await ev.action.showOk();
     } catch (err) {
       log.error(`ActivateProfile ${id} failed: ${err?.message ?? err}`);
       await ev.action.showAlert();
@@ -755,7 +755,6 @@ class SetVolumeKey extends SingletonAction {
       // Ceiling is 0 dB on purpose: this key never pushes the amp into high gain.
       state.volume[mode] = await device.setVolume(mode, target, { ceiling: LOW_GAIN_MAX_DB });
       await volumeDial.render(mode);
-      await ev.action.showOk();
     } catch (err) {
       log.error(`Set volume (${mode} → ${target}) failed: ${err?.message ?? err}`);
       await ev.action.showAlert();
@@ -800,7 +799,6 @@ class SendJsonKey extends SingletonAction {
         await getConfig(true).catch(() => {});
         await renderAllSettingKeys();
       }
-      await ev.action.showOk();
     } catch (err) {
       log.error(`Send JSON failed: ${err?.message ?? err}`);
       await writeFile(LAST_RESPONSE_FILE, JSON.stringify({ command, error: err?.message ?? String(err), response: err?.extra ?? null }, null, 2));
