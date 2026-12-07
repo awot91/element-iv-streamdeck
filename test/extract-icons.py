@@ -262,14 +262,33 @@ def cut_tile(box):
     h, w = region.shape[:2]
     # Label and heading text can sit inside the margin, bathed in the glow. Text is sharp
     # and much brighter than the smooth halo around it: pixels well above the local level
-    # (median over 15 px), grown by 2 px for their anti-aliased edges, are painted over with
+    # (median over 41 px, wider than a bold heading), grown by 2 px for their anti-aliased edges, are painted over with
     # that local level, i.e. with the glow that is there.
     region = region.copy()
-    local = np.dstack([np.asarray(Image.fromarray(region[..., c].astype(np.uint8), "L").filter(ImageFilter.MedianFilter(15))) for c in range(3)]).astype(float)
+    local = np.dstack([np.asarray(Image.fromarray(region[..., c].astype(np.uint8), "L").filter(ImageFilter.MedianFilter(41))) for c in range(3)]).astype(float)
     text = np.asarray(Image.fromarray(((region.mean(axis=2) - local.mean(axis=2)) > 18).astype(np.uint8) * 255, "L").filter(ImageFilter.MaxFilter(5))) > 0
     tile_alpha = rounded_mask((w, h), (m - 3, m - 3, w - m + 3, h - m + 3), CORNER)
     outside = tile_alpha < 0.5
-    region[text & outside] = local[text & outside]
+    # The paint is the glow the text covers, continued smoothly from the glow around it:
+    # the text pixels are relaxed to the mean of their neighbours (a Laplace fill) from a
+    # start interpolated along their rows. A wide median would reach into the tile's rim
+    # and tint the paint; the row median would miss how the glow fades sideways.
+    mask = text & outside
+    if mask.any():
+        ys, xs = np.nonzero(mask)
+        y0_, y1_, x0_ = max(ys.min() - 8, 0), min(ys.max() + 9, h), max(xs.min() - 8, 0)
+        x1_ = min(xs.max() + 9, w)
+        sub, sm = region[y0_:y1_, x0_:x1_].copy(), mask[y0_:y1_, x0_:x1_]
+        for y in np.nonzero(sm.any(axis=1))[0]:
+            keep = ~sm[y]
+            if keep.any():
+                xi = np.nonzero(keep)[0]
+                for c in range(3):
+                    sub[y, sm[y], c] = np.interp(np.nonzero(sm[y])[0], xi, sub[y, xi, c])
+        for _ in range(300):
+            nb = (np.roll(sub, 1, 0) + np.roll(sub, -1, 0) + np.roll(sub, 1, 1) + np.roll(sub, -1, 1)) / 4
+            sub[sm] = nb[sm]
+        region[y0_:y1_, x0_:x1_] = sub
     diff = np.abs(region - BG).max(axis=2)
     # Outside the tile only coloured light counts as glow; grey text remnants stay out.
     chroma = region.max(axis=2) - region.min(axis=2)
