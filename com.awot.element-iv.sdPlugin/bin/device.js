@@ -176,6 +176,7 @@ export class ElementIV extends EventEmitter {
   };
   #timeoutMs;
   #port = null;
+  #connections = 0;
   #portPath = null;
   #portBaud = null;
   #opening = null;
@@ -227,6 +228,11 @@ export class ElementIV extends EventEmitter {
 
   get config() {
     return { ...this.#config };
+  }
+
+  /** How many times the port has been opened; a new number means a new connection. */
+  get connections() {
+    return this.#connections;
   }
 
   get connected() {
@@ -348,6 +354,7 @@ export class ElementIV extends EventEmitter {
     await sleep(50);
     this.#logger.info?.(`Element IV: opened ${path} @ ${baudRate} baud, terminator ${JSON.stringify(this.#config.terminator)}`);
     await this.#flushDeviceBuffer(port);
+    this.#connections++;
     this.emit("connected", path);
     this.#touchIdle();
     return port;

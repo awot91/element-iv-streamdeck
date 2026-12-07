@@ -164,6 +164,7 @@ async function getConfig(force = false) {
         state.outputMode = mode;
         volumeDial.onOutputChanged().catch(() => {});
       }
+      pinUac2(cfg).catch((err) => log.warn(`UAC mode: ${err?.message ?? err}`));
       return cfg;
     })
     .finally(() => {
@@ -174,6 +175,25 @@ async function getConfig(force = false) {
 
 function activeOutput() {
   return state.outputMode ?? "Headphone";
+}
+
+// Firmware 2.4.0 added a "UAC Mode" of Auto (and left the device on it after the update).
+// The serial port only exists in UAC2, so a device that comes up as UAC1 is unreachable for
+// the plugin and for Core. With the "Keep in UAC2" option on, the plugin writes UAC2 to the
+// device whenever a Describe shows Auto; it tries once per connection, so a device that
+// refuses is not hammered every few seconds.
+async function pinUac2(cfg) {
+  if (!state.pinUac2) return;
+  const uac = cfg?.General?.["UAC Mode"];
+  if (!uac || uac.Current !== "Auto" || !Array.isArray(uac.Elements) || !uac.Elements.includes("UAC2")) return;
+  if (state.uacPinTried === device.connections) return;
+  state.uacPinTried = device.connections;
+  log.info(`UAC mode is Auto; setting UAC2 (options: ${uac.Elements.join(", ")})`);
+  await device.applySettings({ General: { "UAC Mode": "UAC2" } }, "update");
+  const after = await device.describe();
+  const now = after?.Configuration?.General?.["UAC Mode"]?.Current;
+  if (now === "UAC2") log.info("UAC mode pinned to UAC2");
+  else log.warn(`UAC mode still "${now}" after writing UAC2`);
 }
 
 // ---- Volume dial -------------------------------------------------------------
@@ -875,6 +895,12 @@ function applyGlobalSettings(gs = {}) {
   lastGlobalSettings = gs;
   const poll = Number(gs.pollSeconds) || 0;
   const hold = gs.holdPort === true || poll > 0;
+  const pinWas = state.pinUac2;
+  state.pinUac2 = gs.pinUac2 === true;
+  if (state.pinUac2 && !pinWas) {
+    state.uacPinTried = undefined; // just switched on: act on the next Describe
+    getConfig(true).catch(() => {});
+  }
   device.configure({
     port: typeof gs.port === "string" && gs.port ? gs.port : "auto",
     idleCloseMs: hold ? 0 : DEFAULT_IDLE_CLOSE_MS,
@@ -894,7 +920,7 @@ function applyGlobalSettings(gs = {}) {
     }, poll * 1000);
   }
   log.info(
-    `Element IV settings: port=${device.config.port} holdPort=${hold} poll=${poll}s baud=${device.config.baudRate} terminator=${JSON.stringify(device.config.terminator)} commId=${device.config.commId}`,
+    `Element IV settings: port=${device.config.port} holdPort=${hold} poll=${poll}s baud=${device.config.baudRate} terminator=${JSON.stringify(device.config.terminator)} commId=${device.config.commId} pinUac2=${state.pinUac2}`,
   );
 }
 
