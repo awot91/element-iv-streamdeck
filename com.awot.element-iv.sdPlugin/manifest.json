@@ -2,9 +2,9 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "com.awot.element-iv",
   "Name": "Element IV",
-  "Version": "1.6.6.0",
+  "Version": "1.7.0.0",
   "Author": "Awot",
-  "Description": "Control a JDS Labs Element IV from Stream Deck: volume dial, headphones/speakers switch, mute, loudness, crossfeed, DAC filter, LED, EQ profiles, plus raw JSON commands.",
+  "Description": "Control a JDS Labs Element IV from Stream Deck: volume dial with mute, headphones/speakers switch, input, loudness, crossfeed, DAC filter, LED, EQ profiles, one-press scenes, plus raw JSON commands.",
   "Category": "Element IV",
   "CategoryIcon": "imgs/plugin/category-icon",
   "Icon": "imgs/plugin/marketplace",
@@ -24,15 +24,14 @@
     }
   ],
   "Nodejs": {
-    "Version": "24",
-    "Debug": "enabled"
+    "Version": "24"
   },
   "Actions": [
     {
       "Name": "Volume",
       "UUID": "com.awot.element-iv.volume",
       "Icon": "imgs/actions/volume/icon",
-      "Tooltip": "Turn the dial to change the Element IV volume. Press or tap to re-read it from the device.",
+      "Tooltip": "Turn the dial to change the Element IV volume, press it to mute. Press, tap and long touch can be changed.",
       "Controllers": [
         "Encoder"
       ],
@@ -41,8 +40,9 @@
         "Icon": "imgs/actions/volume/encoder",
         "TriggerDescription": {
           "Rotate": "Volume up / down",
-          "Push": "Re-read volume",
-          "Touch": "Re-read volume"
+          "Push": "Mute / unmute",
+          "Touch": "Re-read from the amp",
+          "LongTouch": "Re-read from the amp"
         }
       },
       "UserTitleEnabled": false,
@@ -269,6 +269,31 @@
       ]
     },
     {
+      "Name": "Scene",
+      "UUID": "com.awot.element-iv.scene",
+      "Icon": "imgs/actions/scene/icon",
+      "Tooltip": "Input, output, EQ profile and volume in one press, e.g. PS5 = optical + headphones at -45 dB. Lit while the amp is set that way.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "PropertyInspectorPath": "ui/key.html",
+      "States": [
+        {
+          "Image": "imgs/actions/scene/inactive",
+          "Name": "Inactive",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        },
+        {
+          "Image": "imgs/actions/scene/active",
+          "Name": "Active",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
       "Name": "Set Volume",
       "UUID": "com.awot.element-iv.set-volume",
       "Icon": "imgs/actions/set-volume/icon",
@@ -280,7 +305,8 @@
       "States": [
         {
           "Image": "imgs/actions/set-volume/key",
-          "TitleAlignment": "bottom"
+          "TitleAlignment": "bottom",
+          "FontSize": 10
         }
       ]
     },

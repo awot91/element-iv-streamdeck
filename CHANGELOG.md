@@ -1,0 +1,41 @@
+# Changelog
+
+## 1.7.0
+
+### New
+
+- **Press the dial to mute.** The strip says *Phones muted* in red and greys the level; press again and you are back where you were. Press, tap and long touch can each be set to mute, switch output, re-read or nothing. Until now a press re-read the volume; a tap still does.
+- **Scene key:** input, output, EQ profile and volume in one press, e.g. *PS5* = optical + headphones at −45 dB. Lit while the amp is set that way.
+- **Multi Actions work as expected.** A step such as *Output: Headphones* selects headphones; it used to toggle, whatever you had picked. Steps run one after the other.
+- **The deck comes back by itself** after the amp was off or unplugged, after the computer slept, or when Core is closed. Until now it stayed on *No device* or *Port busy* until you touched it.
+
+### Faster
+
+- The strip follows the dial and a key shows its new state at once, instead of after the amp has answered (0.2 s for the dial and 0.7 s for a key when the port had been released, measured against a simulated amp). If the amp refuses or does not hear it, the key goes back.
+
+### Safer
+
+Found by running 1.6.6 against a simulated Element IV:
+
+- **The dial's ceiling did not hold after the amp's own knob had been turned up.** The plugin added its steps to the level it remembered: with a ceiling of 0 dB, headphones ended up at +5 dB. It now asks for the level before turning up.
+- **After the amp's knob button had switched the output, the dial, the Set Volume key and the re-read kept working on the other one.** They now ask which output is live.
+- **`45` instead of `-45` on a Set Volume key jumped to 0 dB,** the loudest level the key allows. It now means −45 dB.
+- **A volume step could be applied twice** when old commands were still sitting in the amp's buffer (+6 dB became +12 dB). Each step now runs exactly once, also when its answer is lost.
+- **Unmuting after a restart of the plugin set the output offset to 0 dB,** louder than before for anyone who uses an offset. The offset is now remembered on disk.
+
+### More reliable
+
+- Unplugging the amp while the dial was being turned could hang every key until the Stream Deck app was restarted, or end the plugin the second time it happened.
+- With *Sync display* on and the amp off, the dial flashed the warning triangle every few seconds. Warnings now only follow something you did.
+- EQ Profile keys follow profiles changed in Core when *Sync display* is on, like the other keys.
+- Two quick presses on a toggle count as two.
+- The LED key gives back the LED mode you had (*5 min standby*, *with screen*) instead of always *on*.
+- The settings panels no longer need an internet connection.
+- The log is quiet. It held every byte, megabytes an hour with the sync on; now it holds what was done and what went wrong, with the last messages before a failure. *Detailed log* on the Volume dial's panel brings the rest back.
+- A background changed in the Stream Deck app shows up by itself with the sync off, too.
+
+Unchanged: the commands on the wire, the way the port is opened, and every existing image.
+
+## 1.6.6
+
+- Opt-in *Keep the Element in UAC2* for firmware 2.4.0.

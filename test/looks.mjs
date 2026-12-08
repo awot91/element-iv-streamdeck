@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const pluginSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../com.awot.element-iv.sdPlugin");
-const { encodePng, loadRaster, blank, crop, resizeCover, over } = await import(path.join(pluginSrc, "bin/raster.js"));
-const { appBackgroundFile } = await import(path.join(pluginSrc, "bin/app-profiles.js"));
-const { backgroundFor, STRIP_W, STRIP_H } = await import(path.join(pluginSrc, "bin/strip-background.js"));
-const { keyImageFor } = await import(path.join(pluginSrc, "bin/key-image.js"));
-const { PNG } = await import(path.join(pluginSrc, "node_modules/pngjs/lib/png.js"));
+const { encodePng, loadRaster, blank, crop, resizeCover, over } = await import(pathToFileURL(path.join(pluginSrc, "bin/raster.js")));
+const { appBackgroundFile } = await import(pathToFileURL(path.join(pluginSrc, "bin/app-profiles.js")));
+const { backgroundFor, STRIP_W, STRIP_H } = await import(pathToFileURL(path.join(pluginSrc, "bin/strip-background.js")));
+const { keyImageFor } = await import(pathToFileURL(path.join(pluginSrc, "bin/key-image.js")));
+const { PNG } = await import(pathToFileURL(path.join(pluginSrc, "node_modules/pngjs/lib/png.js")));
 
 const decode = (dataUrl) => {
   assert.match(dataUrl, /^data:image\/png;base64,/);

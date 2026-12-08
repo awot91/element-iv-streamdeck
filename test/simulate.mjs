@@ -98,6 +98,7 @@ class FakeElementIV {
   acceptCurrentForm = false; // when true, leaves must be written as {"Current": v}
   ignoreNext = false; // simulate a lost reply
   wantBaud = null; // when set, only answer at this baud rate
+  garble = false; // … and answer garbage at the others
   wantTerminator = undefined; // when set, only answer to commands ending with this
   coreStyleOnly = false; // when true, ignore anything that is not byte-for-byte Core-style
   framing = "nul"; // "nul" = behave like the real Element IV; "any" = answer every write
@@ -219,7 +220,10 @@ class FakeSerialPort extends EventEmitter {
     } else {
       cmd = JSON.parse(text.replace(/\0+$/, "").trim());
       if (sim.coreStyleOnly && ("CommID" in cmd || !("Format Output" in cmd))) return;
-      if (sim.wantBaud && this.baudRate !== sim.wantBaud) return;
+      if (sim.wantBaud && this.baudRate !== sim.wantBaud) {
+        if (sim.garble) setTimeout(() => this.emit("data", Buffer.from('{"St\u0000')), 5);
+        return;
+      }
       if (sim.wantTerminator !== undefined && !text.endsWith("}" + sim.wantTerminator)) return;
     }
     const reply = JSON.stringify(sim.handle(cmd), null, cmd["Format Output"] ? 2 : 0) + (sim.framing === "nul" ? "\0" : "\r\n");
@@ -430,6 +434,16 @@ console.log("ok  explicit port setting is honored (COM9 → PORT_NOT_FOUND)");
   console.log(`ok  probe found 9600 baud on a slow device in ${Date.now() - t2} ms`);
   sim.wantBaud = null;
   await slow.close();
+
+  // The same device, sending garbage at every other speed: no reason to stop looking.
+  const noisy = new ElementIV({ logger: quiet, SerialPort: FakeSerialPort, timeoutMs: 300 });
+  noisy.configure({ port: "auto", idleCloseMs: 0 });
+  Object.assign(sim, { wantBaud: 9600, garble: true });
+  assert.equal(typeof (await noisy.getVolume("Headphone")), "number");
+  assert.equal(noisy.config.baudRate, 9600);
+  console.log("ok  garbled answers on the wrong settings do not stop the probe");
+  Object.assign(sim, { wantBaud: null, garble: false });
+  await noisy.close();
 
   // A port that never answers: probe gives up and reports "none".
   const deaf = new ElementIV({ logger: quiet, SerialPort: FakeSerialPort, timeoutMs: 300 });

@@ -17,6 +17,7 @@ const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 
 const glyphCache = new Map();
 const rasterCache = new Map();
+const appKeyCache = new Map(); // finished keys on the app's background: asked for again every few seconds
 
 async function cachedRaster(file) {
   const info = await stat(file).catch(() => null);
@@ -35,10 +36,8 @@ async function glyph(file) {
   return glyphCache.get(file);
 }
 
-/** The slice of the app's key background under key (column,row), or null when none is set. */
-async function appKeySlice(ctx) {
-  const file = await appBackgroundFile({ ...ctx, controller: "Keypad" });
-  if (!file) return null;
+/** The slice of the app's key background under key (column,row). */
+async function appKeySlice(file, ctx) {
   const img = await cachedRaster(file);
   // The app's picture spans the whole key area; take this key's cell of it.
   const cw = img.width / KEY_COLUMNS, ch = img.height / KEY_ROWS;
@@ -58,11 +57,20 @@ export async function keyImageFor(settings = {}, stateIndex = 0, glyphFile = nul
     return toDataUrl(resizeCover(await cachedRaster(file), KEY_PX, KEY_PX));
   }
   if (kind === "tile" || !glyphFile) return null;
+  if (kind === "app") {
+    const file = await appBackgroundFile({ ...ctx, controller: "Keypad" });
+    const key = `${file}:${file ? (await stat(file).catch(() => null))?.mtimeMs : ""}:${ctx.column},${ctx.row}:${glyphFile}`;
+    if (!appKeyCache.has(key)) {
+      const base = file ? await appKeySlice(file, ctx) : blank(KEY_PX, KEY_PX); // transparent: the app's own background shows
+      if (appKeyCache.size >= 64) appKeyCache.clear();
+      appKeyCache.set(key, toDataUrl(over(base, await glyph(glyphFile))));
+    }
+    return appKeyCache.get(key);
+  }
   let base;
   if (kind === "black") base = blank(KEY_PX, KEY_PX, [0, 0, 0, 255]);
   else if (kind === "color") base = blank(KEY_PX, KEY_PX, [...(parseHexColor(settings.bgColor) ?? [0, 0, 0]), 255]);
   else if (kind === "image") base = resizeCover(await cachedRaster(cleanPath(settings.bgImage) || "(none)"), KEY_PX, KEY_PX);
-  else if (kind === "app") base = (await appKeySlice(ctx)) ?? blank(KEY_PX, KEY_PX); // transparent: the app's own background shows
   else return null;
   over(base, await glyph(glyphFile));
   return toDataUrl(base);

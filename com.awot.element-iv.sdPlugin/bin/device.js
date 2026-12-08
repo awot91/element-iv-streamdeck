@@ -29,6 +29,8 @@ export const BAUD_RATES = [115200, 9600, 921600, 230400, 460800, 57600, 38400];
 export const DEFAULT_TERMINATOR = TERMINATORS[0];
 export const DEFAULT_BAUD_RATE = BAUD_RATES[0];
 const PROBE_TIMEOUT_MS = 700;
+const DRIVER_TIMEOUT_MS = 1500; // how long the operating system may take over a write or a close
+const OPEN_TIMEOUT_MS = 6000; // … and over opening a port
 // Byte-for-byte what JDS Labs Core sends (seen in its debug console): no CommID, "Format Output" first.
 const CORE_STYLE_GET_VOLUME = '{"Format Output":true,"Action":"GetVolume","OutputMode":"Headphone","Product":"JDS Labs Element IV"}';
 const CORE_STYLE_DESCRIBE = '{"Product":"JDS Labs Element IV","Format Output":true,"Action":"Describe"}';
@@ -98,6 +100,17 @@ export class JsonFramer {
 
   push(text) {
     for (const ch of text) {
+      if (ch === "\0") {
+        // The firmware ends every reply with a NUL, and JSON text cannot contain one. Inside an
+        // object it means the reply was cut short: drop it, or every later reply would be
+        // swallowed as its continuation.
+        if (this.depth > 0) {
+          const cut = this.buf;
+          this.reset();
+          this.onError(new Error("the reply was cut short"), cut);
+        }
+        continue;
+      }
       if (this.depth === 0) {
         if (ch !== "{") continue; // skip anything between objects (newlines, noise)
         this.buf = "";
@@ -191,6 +204,9 @@ export class ElementIV extends EventEmitter {
   #rawBytes = 0;
   #lastObjectAt = 0;
   #flushing = false;
+  #salvage = null; // { id, reply } while draining: the command whose own answer may still come
+  #modeLogged = false;
+  #closing = Promise.resolve(); // the last close() still in progress
   #everReplied = false;
   #probing = false;
   #lastProbeAt = 0;
@@ -269,6 +285,13 @@ export class ElementIV extends EventEmitter {
     return ports.map((p) => ({ ...p, score: scorePort(p), likely: scorePort(p) > 0 }));
   }
 
+  /** Whether the port we would use is on the bus right now. Opens nothing. */
+  async present() {
+    const ports = await this.listPorts();
+    const wanted = this.#config.port;
+    return ports.some((p) => (wanted && wanted !== "auto" ? p.path === wanted : p.likely));
+  }
+
   #logPorts(ports) {
     const listing = ports.map(detailPort).join("; ") || "none";
     if (listing === this.#lastPortListing) return;
@@ -310,16 +333,26 @@ export class ElementIV extends EventEmitter {
   async #normalizeWindowsPort(path, baudRate) {
     if (process.platform !== "win32") return;
     const shell = process.env.ComSpec || "cmd.exe";
-    const before = await run(shell, ["/d", "/c", `mode ${path}`]);
     const oneLine = (t) => t.replace(/\s+/g, " ").trim();
-    this.#logger.info?.(`mode ${path} (before): ${oneLine(before.stdout || before.stderr || String(before.err?.message ?? ""))}`);
+    if (!this.#modeLogged) {
+      // Only for the log, and only once: it costs a process start on every (re)open otherwise.
+      this.#modeLogged = true;
+      const before = await run(shell, ["/d", "/c", `mode ${path}`]);
+      this.#logger.info?.(`mode ${path} (before): ${oneLine(before.stdout || before.stderr || String(before.err?.message ?? ""))}`);
+    }
     const args = `mode ${path}: baud=${baudRate} parity=n data=8 stop=1 to=off xon=off odsr=off octs=off dtr=on rts=on idsr=off`;
     const after = await run(shell, ["/d", "/c", args]);
-    if (after.err) this.#logger.warn?.(`mode ${path} (set) failed: ${oneLine(after.stderr || after.stdout || after.err.message)}`);
-    else this.#logger.info?.(`mode ${path} (after): ${oneLine(after.stdout)}`);
+    if (after.err) this.#logger.debug?.(`mode ${path} (set) failed: ${oneLine(after.stderr || after.stdout || after.err.message)}`);
+    else this.#logger.debug?.(`mode ${path} (after): ${oneLine(after.stdout)}`);
   }
 
   async #open() {
+    // Opening while our own previous handle is still being closed would report "busy".
+    await this.#closing;
+    if (this.#port) {
+      await this.#closeOf(this.#port);
+      this.#port = null;
+    }
     const SerialPort = await this.#getSerialPort();
     const path = await this.resolvePortPath();
     const baudRate = this.#config.baudRate;
@@ -327,7 +360,14 @@ export class ElementIV extends EventEmitter {
     const port = new SerialPort({ path, baudRate, autoOpen: false });
     this.#framer = new JsonFramer(
       (obj) => this.#onObject(obj),
-      (err, text) => this.#logger.warn?.(`Element IV: unparseable reply ${text}: ${err.message}`),
+      (err, text) => {
+        this.#logger.warn?.(`Element IV: unusable reply (${err.message}): ${text.slice(0, 300)}`);
+        // Commands go out one at a time, so it was the answer to the one that is waiting.
+        if (this.#pending.size === 1 && !this.#flushing) {
+          const [waiting] = this.#pending.values();
+          this.#settle(waiting.id, new DeviceError(`The answer to ${waiting.action} was garbled.`, "BAD_REPLY"));
+        }
+      },
     );
     this.#decoder = new TextDecoder("utf-8");
     port.on("data", (chunk) => {
@@ -337,14 +377,29 @@ export class ElementIV extends EventEmitter {
     });
     port.on("error", (err) => this.#logger.warn?.(`Element IV: serial error on ${path}: ${err?.message ?? err}`));
     port.on("close", () => {
-      if (this.#port === port) {
-        this.#port = null;
-        this.#failPending(new DeviceError("The COM port closed.", "CLOSED"));
+      const unexpected = this.#port === port; // close() forgets the port first
+      if (unexpected) this.#port = null;
+      for (const entry of [...this.#pending.values()]) {
+        if (entry.port === port) this.#settle(entry.id, new DeviceError("The COM port closed.", "CLOSED"));
+      }
+      if (unexpected) {
         this.#logger.info?.(`Element IV: ${path} closed`);
         this.emit("disconnected", path);
       }
     });
-    await new Promise((resolve, reject) => port.open((err) => (err ? reject(classifyOpenError(err, path)) : resolve())));
+    await new Promise((resolve, reject) => {
+      let late = false;
+      const timer = setTimeout(() => {
+        late = true;
+        reject(new DeviceError(`${path} does not open.`, "OPEN_FAILED"));
+      }, OPEN_TIMEOUT_MS);
+      port.open((err) => {
+        clearTimeout(timer);
+        if (late && !err) port.close(() => {}); // nobody is waiting for it any more
+        else if (err) reject(classifyOpenError(err, path));
+        else resolve();
+      });
+    });
     this.#port = port;
     this.#portPath = path;
     this.#portBaud = baudRate;
@@ -354,6 +409,7 @@ export class ElementIV extends EventEmitter {
     await sleep(50);
     this.#logger.info?.(`Element IV: opened ${path} @ ${baudRate} baud, terminator ${JSON.stringify(this.#config.terminator)}`);
     await this.#flushDeviceBuffer(port);
+    if (!port.isOpen) throw new DeviceError(`${path} closed while connecting.`, "CLOSED");
     this.#connections++;
     this.emit("connected", path);
     this.#touchIdle();
@@ -374,7 +430,7 @@ export class ElementIV extends EventEmitter {
       // adds nothing to its buffer, which is why this catches up where re-sending cannot.
       for (let round = 0; round < rounds; round++) {
         const before = this.#rawBytes;
-        await new Promise((resolve) => port.write(term, () => resolve()));
+        if (!(await this.#write(port, term))) break;
         await sleep(150);
         if (this.#rawBytes === before) break;
         this.#logger.debug?.(`Element IV: flushed ${this.#rawBytes - before} leftover byte(s) from the device buffer`);
@@ -382,6 +438,37 @@ export class ElementIV extends EventEmitter {
     } finally {
       this.#flushing = false;
     }
+  }
+
+  /**
+   * Writes and resolves with whether the driver took the bytes. node-serialport parks a write
+   * to a port that has closed until the port is opened again, which never happens here (every
+   * open makes a new port object), so the port closing has to end the wait as well.
+   */
+  #write(port, data) {
+    if (!port.isOpen) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const done = (ok) => {
+        clearTimeout(timer);
+        port.off("close", failed);
+        resolve(ok);
+      };
+      const failed = () => done(false);
+      const timer = setTimeout(failed, DRIVER_TIMEOUT_MS);
+      port.once("close", failed);
+      port.write(data, (err) => done(!err));
+    });
+  }
+
+  /** Resolves when a port that is going away has finished closing (or the driver takes too long over it). */
+  #closeOf(port) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, DRIVER_TIMEOUT_MS);
+      port.once("close", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
   }
 
   async #setSignals(port) {
@@ -408,15 +495,26 @@ export class ElementIV extends EventEmitter {
     clearTimeout(this.#idleTimer);
     this.#idleTimer = null;
     const port = this.#port;
-    if (!port) return;
+    if (!port) return this.#closing;
     this.#port = null;
-    await new Promise((resolve) => {
-      try {
-        port.close(() => resolve());
-      } catch {
+    this.#closing = new Promise((resolve) => {
+      const timer = setTimeout(resolve, DRIVER_TIMEOUT_MS);
+      const done = () => {
+        clearTimeout(timer);
         resolve();
+      };
+      try {
+        port.close(done);
+      } catch {
+        done();
       }
     });
+    return this.#closing;
+  }
+
+  /** Gives the port back right away if nothing is using it and it is not meant to stay open. */
+  async release() {
+    if (this.#queued === 0 && this.#pending.size === 0 && !this.#probing && Number(this.#config.idleCloseMs) > 0) await this.close();
   }
 
   #touchIdle() {
@@ -435,12 +533,14 @@ export class ElementIV extends EventEmitter {
     this.#idleTimer.unref?.();
   }
 
-  #failPending(err) {
-    for (const entry of this.#pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(err);
-    }
-    this.#pending.clear();
+  /** Ends the wait for a reply: with the reply, or with an error, which then says which command it was and when it was sent. */
+  #settle(id, outcome) {
+    const entry = this.#pending.get(id);
+    if (!entry) return;
+    this.#pending.delete(id);
+    clearTimeout(entry.timer);
+    if (outcome instanceof Error) entry.reject(Object.assign(outcome, { commId: id, sentAt: entry.sentAt }));
+    else entry.resolve(outcome);
   }
 
   #onObject(obj) {
@@ -457,25 +557,22 @@ export class ElementIV extends EventEmitter {
     this.#lastObjectAt = Date.now();
     if (!entry) {
       if (this.#flushing) {
-        this.#logger.debug?.(`Element IV: discarded leftover reply while flushing: ${JSON.stringify(obj)}`);
+        if (id !== undefined && id === this.#salvage?.id) this.#salvage.reply = obj;
+        else this.#logger.debug?.(`Element IV: discarded leftover reply while flushing: ${JSON.stringify(obj)}`);
         return;
       }
       const late = typeof id === "string" && /^sd-\d+$/.test(id);
       this.#logger.warn?.(`Element IV: ${late ? "late reply to an earlier command (it was parsed when a later terminator arrived)" : "unexpected reply"}: ${JSON.stringify(obj)}`);
       // The firmware answers one buffered object per terminator, so this reply was spent
-      // on something left in its buffer and the command in flight will not get its own.
-      // Fail it now (the caller re-sends once) instead of waiting out the timeout.
+      // on something left in its buffer and the command in flight is still waiting in there.
+      // End the wait now (the caller drains the buffer) instead of sitting out the timeout.
       if (this.#pending.size === 1) {
         const [stale] = this.#pending.values();
-        this.#pending.delete(stale.id);
-        clearTimeout(stale.timer);
-        stale.reject(new DeviceError(`The Element IV answered an earlier command instead of ${stale.action}.`, "OUT_OF_STEP"));
+        this.#settle(stale.id, new DeviceError(`The Element IV answered an earlier command instead of ${stale.action}.`, "OUT_OF_STEP"));
       }
       return;
     }
-    this.#pending.delete(entry.id);
-    clearTimeout(entry.timer);
-    entry.resolve(obj);
+    this.#settle(entry.id, obj);
   }
 
   /**
@@ -499,20 +596,37 @@ export class ElementIV extends EventEmitter {
   async #transact(command) {
     // A reply spent on a leftover command (OUT_OF_STEP, or a timeout during which the
     // device did answer something) means the device has a backlog: drain it with bare
-    // terminators, then re-send. Twice at most.
+    // terminators. Our own command may be part of that backlog, in which case draining runs
+    // it; its answer is caught by CommID, and the command is sent again only when the buffer
+    // ran dry without it. Re-sending blindly would apply a volume step twice.
+    let repeated = false;
     for (let attempt = 0; ; attempt++) {
       try {
         return this.#checked(await this.#exchange(command), command);
       } catch (err) {
-        // #lastWrite is this command's write time (exchanges are serialized), so any object
-        // parsed since then is a reply the device produced in response to our bytes.
-        const outOfStep = err?.code === "OUT_OF_STEP" || (err?.code === "TIMEOUT" && this.#lastObjectAt >= this.#lastWrite);
+        // Exchanges are serialized, so any object parsed since this command was sent is a
+        // reply the device produced in response to our bytes.
+        const outOfStep = err?.code === "OUT_OF_STEP" || (err?.code === "TIMEOUT" && this.#lastObjectAt >= err.sentAt);
         if (outOfStep && attempt < 2) {
-          this.#logger.info?.(`Element IV: reply was for an earlier command; draining the device buffer and re-sending ${command.Action}`);
-          await this.#flushDeviceBuffer(this.#port, this.#config.terminator, 8);
+          this.#logger.info?.(`Element IV: reply was for an earlier command; draining the device buffer for ${command.Action}`);
+          const answer = await this.#drainFor(err.commId);
+          if (answer) return this.#checked(answer, command);
+          // Without a CommID, or with the port gone, there is no telling whether a volume step ran.
+          if (command.Action === "UpdateVolume" && (!this.#config.commId || !this.#port?.isOpen)) throw err;
           continue;
         }
-        if (err?.code !== "TIMEOUT") throw err;
+        if ((err?.code === "CLOSED" || err?.code === "WRITE_FAILED" || err?.code === "BAD_REPLY") && !repeated && command.Action !== "UpdateVolume") {
+          // The handle had gone stale (sleep, re-plug) or the answer was garbled. Repeat, once,
+          // on a new connection if need be. Not for UpdateVolume: it is relative, so the
+          // caller has to look at the level first.
+          repeated = true;
+          this.#logger.info?.(`Element IV: ${err.message} Repeating ${command.Action}.`);
+          continue;
+        }
+        // Garbage from a device that has never made sense is as good as silence: see the probe.
+        if (err?.code !== "TIMEOUT" && !(err?.code === "BAD_REPLY" && !this.#everReplied)) throw err;
+        // Silence from a device that has answered before: start the next command on a fresh connection.
+        if (this.#everReplied) await this.close();
         if (!this.#everReplied && !this.#probing && Date.now() - this.#lastProbeAt > PROBE_MIN_INTERVAL_MS) {
           if (await this.#probe()) {
             return this.#checked(await this.#exchange(command), command);
@@ -523,8 +637,20 @@ export class ElementIV extends EventEmitter {
     }
   }
 
+  /** Drains the device's buffer; resolves with the reply to command `id` if it was still in there, else null. */
+  async #drainFor(id) {
+    this.#salvage = { id, reply: null };
+    try {
+      await this.#flushDeviceBuffer(this.#port, this.#config.terminator, 8);
+      return this.#salvage.reply;
+    } finally {
+      this.#salvage = null;
+    }
+  }
+
   #checked(res, command) {
     this.#everReplied = true;
+    this.emit("answered");
     if (res?.Status === false) {
       throw new DeviceError(`The Element IV rejected ${command.Action}: ${JSON.stringify(res)}`, "REJECTED", res);
     }
@@ -533,7 +659,12 @@ export class ElementIV extends EventEmitter {
 
   /** One write + one matched reply, with the given framing. No probing, no Status check. */
   async #exchange(command, { timeoutMs = this.#timeoutMs, terminator = this.#config.terminator, raw = null, commId = this.#config.commId } = {}) {
-    const port = await this.#ensureOpen();
+    let port = await this.#ensureOpen();
+    const sinceLast = Date.now() - this.#lastWrite;
+    if (sinceLast < COMMAND_SPACING_MS) {
+      await sleep(COMMAND_SPACING_MS - sinceLast);
+      port = await this.#ensureOpen(); // the port can vanish during the wait; nothing is sent yet, so just reopen
+    }
     const id = `sd-${++this.#seq}`;
     let text;
     if (raw !== null) {
@@ -545,27 +676,24 @@ export class ElementIV extends EventEmitter {
     }
     const anyReply = raw !== null || !commId;
 
-    const sinceLast = Date.now() - this.#lastWrite;
-    if (sinceLast < COMMAND_SPACING_MS) await sleep(COMMAND_SPACING_MS - sinceLast);
-
+    // One promise covers the whole exchange: reply, timeout, failed write and closed port all
+    // end it through #settle. (Waiting for the write and the reply separately leaves the second
+    // one without a listener when the first fails, and an unhandled rejection ends the process.)
     const rawBefore = this.#rawBytes;
     const reply = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.#pending.delete(id);
         const seen = this.#rawBytes - rawBefore;
-        reject(
-          new DeviceError(
-            `No reply from the Element IV within ${timeoutMs} ms (${command.Action}); ${seen} byte(s) received meanwhile.`,
-            "TIMEOUT",
-          ),
-        );
+        this.#settle(id, new DeviceError(`No reply from the Element IV within ${timeoutMs} ms (${command.Action}); ${seen} byte(s) received meanwhile.`, "TIMEOUT"));
       }, timeoutMs);
-      this.#pending.set(id, { id, resolve, reject, timer, action: command.Action, anyReply });
+      this.#pending.set(id, { id, port, resolve, reject, timer, sentAt: Date.now(), action: command.Action, anyReply });
     });
 
     this.#logger.debug?.(`Element IV → ${JSON.stringify(text)}`);
-    await new Promise((resolve, reject) => port.write(text, (err) => (err ? reject(err) : resolve())));
     this.#lastWrite = Date.now();
+    port.write(text, (err) => {
+      if (err) this.#settle(id, new DeviceError(`Could not write to ${this.#portPath}: ${err.message}`, "WRITE_FAILED"));
+      else this.#lastWrite = Date.now();
+    });
     return reply;
   }
 
@@ -634,8 +762,8 @@ export class ElementIV extends EventEmitter {
           return succeed(await this.#exchange(getVolume, opts));
         } catch (err) {
           if (err?.code === "OUT_OF_STEP") answered = true;
-          else if (err?.code !== "TIMEOUT") throw err;
-          else answered = this.#lastObjectAt >= this.#lastWrite;
+          else if (err?.code === "TIMEOUT") answered = this.#lastObjectAt >= err.sentAt;
+          else if (err?.code !== "BAD_REPLY") throw err; // (garbage: not this variant)
         }
         if (answered) {
           // The device answered something (an earlier command that had been sitting in its buffer
@@ -648,7 +776,7 @@ export class ElementIV extends EventEmitter {
               return succeed(await this.#exchange(getVolume, opts));
             } catch (err2) {
               if (err2?.code === "OUT_OF_STEP") continue;
-              if (err2?.code !== "TIMEOUT") throw err2;
+              if (err2?.code !== "TIMEOUT" && err2?.code !== "BAD_REPLY") throw err2;
               break;
             }
           }
@@ -674,31 +802,40 @@ export class ElementIV extends EventEmitter {
 
   // ---- Convenience wrappers --------------------------------------------------
 
+  /** The level in a reply. A reply without one must not turn into NaN: no ceiling check holds against NaN. */
+  #levelIn(res, action) {
+    const level = typeof res?.Volume === "number" || typeof res?.Volume === "string" ? Number(res.Volume) : NaN;
+    if (!Number.isFinite(level)) throw new DeviceError(`${action} came back without a volume: ${JSON.stringify(res)}`, "BAD_REPLY", res);
+    return level;
+  }
+
   async getVolume(mode = "Headphone") {
-    const res = await this.send({ Action: "GetVolume", OutputMode: normalizeMode(mode) });
-    return Number(res.Volume);
+    return this.#levelIn(await this.send({ Action: "GetVolume", OutputMode: normalizeMode(mode) }), "GetVolume");
   }
 
   /** Applies a relative change (dB). Rounded to 0.5 dB steps and clamped to ±10 dB. */
   async updateVolume(mode, delta) {
     const d = clampDelta(delta);
     if (d === 0) return this.getVolume(mode);
-    const res = await this.send({ Action: "UpdateVolume", OutputMode: normalizeMode(mode), Delta: d });
-    return Number(res.Volume);
+    return this.#levelIn(await this.send({ Action: "UpdateVolume", OutputMode: normalizeMode(mode), Delta: d }), "UpdateVolume");
   }
 
   /**
    * Walks the volume to an absolute target in ≤10 dB steps. The target is clamped to
-   * [MIN_VOLUME_DB, ceiling]; the default ceiling is 0 dB (top of low gain).
+   * [MIN_VOLUME_DB, ceiling]; the default ceiling is 0 dB (top of low gain). `from` is the
+   * current level if the caller has just read it; `onStep` is called with every level the
+   * device confirms on the way.
    */
-  async setVolume(mode, target, { ceiling = LOW_GAIN_MAX_DB } = {}) {
+  async setVolume(mode, target, { ceiling = LOW_GAIN_MAX_DB, from, onStep = () => {} } = {}) {
     const goal = Math.max(MIN_VOLUME_DB, Math.min(Math.min(ceiling, MAX_VOLUME_DB), roundHalf(Number(target))));
     if (!Number.isFinite(goal)) throw new DeviceError(`Invalid target volume: ${target}`, "BAD_TARGET");
-    let vol = await this.getVolume(mode);
+    let vol = from ?? (await this.getVolume(mode));
+    onStep(vol);
     for (let i = 0; i < 30 && Math.abs(goal - vol) >= 0.5; i++) {
       const next = await this.updateVolume(mode, goal - vol);
       if (next === vol) break; // hit a limit the device enforces
       vol = next;
+      onStep(vol);
     }
     return vol;
   }
