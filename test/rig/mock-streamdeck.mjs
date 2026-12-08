@@ -11,6 +11,8 @@ const HOOK = new URL("./hook.mjs", import.meta.url).href; // a URL: Windows path
 const DEVICE_ID = "rig-streamdeck-plus";
 const NS = "com.awot.element-iv";
 
+const WHITE = "#ffffff", RED = "#ff3b47"; // the strip's text, unmuted and muted
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class MockStreamDeck {
@@ -155,7 +157,10 @@ export class MockStreamDeck {
 
   // ---- What the deck shows -----------------------------------------------------
 
-  /** The current strip of a dial: every setFeedback so far merged. */
+  /**
+   * The current strip of a dial: every setFeedback so far merged. `look` is "plain" (white text,
+   * coloured bar) or "muted" (both lines red, bar grey); any mixture is spelled out.
+   */
   strip(handle) {
     const out = {};
     for (const m of handle.sent()) {
@@ -163,7 +168,13 @@ export class MockStreamDeck {
       for (const [k, v] of Object.entries(m.payload)) out[k] = v !== null && typeof v === "object" && typeof out[k] === "object" ? { ...out[k], ...v } : v;
     }
     const text = (v) => (v !== null && typeof v === "object" ? v.value : v);
-    return { label: text(out.label), value: text(out.value), bar: text(out.indicator), raw: out };
+    const colours = [out.label?.color, out.value?.color];
+    const fill = [...new Set((out.indicator?.bar_fill_c ?? "").match(/#[0-9a-f]{6}/g) ?? [])];
+    const grey = fill.length === 1 && Math.max(...[1, 3, 5].map((i) => parseInt(fill[0].slice(i, i + 2), 16))) - Math.min(...[1, 3, 5].map((i) => parseInt(fill[0].slice(i, i + 2), 16))) < 16;
+    let look = `text ${colours.join(" / ")}, bar ${fill.join(" ")}`;
+    if (colours.every((c) => c === WHITE) && fill.length > 1) look = "plain";
+    if (colours.every((c) => c === RED) && grey) look = "muted";
+    return { label: text(out.label), value: text(out.value), bar: text(out.indicator), look, raw: out };
   }
 
   keyState(handle) {

@@ -81,7 +81,7 @@ def main():
     level = (-30 + 80) / 94
     strips = [
         (strip("Headphones", "#ffffff", "-30.0 dB", "#ffffff", level, BAR), "Volume dial", "output, level, bar toward high gain"),
-        (strip("Phones muted", "#ff6b7d", "-30.0 dB", "#8c8c94", level, GREY_BAR), "Volume dial", "pressed: muted, level kept"),
+        (strip("Headphones", "#ff3b47", "-30.0 dB", "#ff3b47", level, GREY_BAR), "Volume dial", "pressed: muted, level kept"),
     ]
     for i, (img, name, what) in enumerate(strips):
         x = LEFT + i * 480

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1
+
+- While the output is muted, the strip keeps its words: the text turns red and the bar grey. In 1.7.0 it said *Phones muted*.
+
 ## 1.7.0
 
 ### New

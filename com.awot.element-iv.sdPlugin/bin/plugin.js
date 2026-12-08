@@ -67,14 +67,14 @@ let caps = { partialUpdates: true, valueForm: "bare", audition: true };
 
 // ---- Texts and small helpers --------------------------------------------------
 
-// Volume bar: green → amber → red → dark red as you approach high gain; grey while muted.
+// Volume bar: green → amber → red → dark red as you approach high gain. While the output is
+// muted the bar is grey and the text red; the words and the level stay the same.
 const BAR_FILL = "0:#2e9e5b,0.55:#e0b23a,0.82:#d9462b,1:#7a1d12";
 const BAR_FILL_MUTED = "0:#5a5a60,1:#5a5a60";
 const BAR_BG = "#2b2b2b";
 const BAR_FLOOR_DB = -80; // bottom of the bar; below this is effectively silent
 const TEXT = "#ffffff";
-const TEXT_DIM = "#8c8c94";
-const TEXT_MUTED = "#ff6b7d"; // the red of the Mute key, light enough to read on black
+const TEXT_MUTED = "#ff3b47";
 
 function pctFor(vol) {
   const pct = ((vol - BAR_FLOOR_DB) / (MAX_VOLUME_DB - BAR_FLOOR_DB)) * 100;
@@ -395,9 +395,10 @@ class VolumeDial extends SingletonAction {
     const level = preview(amp.volume[mode], turned, s.maxVolume);
     const problem = this.#status ?? (amp.error ? shortError(amp.error) : null);
     const muted = !problem && amp.muted(mode);
+    const color = muted ? TEXT_MUTED : TEXT;
     const strip = {
-      label: { value: muted ? `${OUTPUT_SHORT[mode]} muted` : OUTPUT_NAME[mode], color: muted ? TEXT_MUTED : TEXT },
-      value: { value: problem ?? fmtVol(level), color: muted ? TEXT_DIM : TEXT },
+      label: { value: OUTPUT_NAME[mode], color },
+      value: { value: problem ?? fmtVol(level), color },
       indicator: { value: problem || level == null ? 0 : pctFor(level), bar_bg_c: BAR_BG, bar_fill_c: muted ? BAR_FILL_MUTED : BAR_FILL },
     };
     const json = JSON.stringify(strip);

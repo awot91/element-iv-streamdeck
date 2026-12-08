@@ -78,7 +78,9 @@ check("volume: a tap re-reads which output is live, its level and whether it is 
   sim.pressKnob();
   sim.settings.DSP.Headphone["Output Offset"].Offset = -127.5;
   dial.tap();
-  await deck.until(() => deck.strip(dial).label === "Phones muted" && deck.strip(dial).value === "-40.0 dB", 4000, "the new reading");
+  const strip = () => { const { label, value, look } = deck.strip(dial); return [label, value, look].join(", "); };
+  assert.equal(strip(), "Speakers, -30.0 dB, plain");
+  await deck.until(() => strip() === "Headphones, -40.0 dB, muted", 4000, "the new reading").catch((err) => assert.fail(`${err.message}; strip: ${strip()}`));
 });
 
 check("volume: the strip follows the hand at once and never jumps back during a turn", async ({ sim, deck }) => {
@@ -227,15 +229,17 @@ check("mute: pressing the dial mutes at once, spares the flash and gives the own
   await released(deck, sim);
   const from = deck.sent.length;
   const t = dial.press();
-  const seen = await deck.waitFor((m) => m.event === "setFeedback" && m.payload.label?.value === "Speakers muted", 2000, "muted on the strip", from);
+  const seen = await deck.waitFor((m) => m.event === "setFeedback" && m.payload.label, 2000, "the strip to change", from);
   assert.ok(seen.t - t < AT_ONCE, `shown after ${seen.t - t} ms`);
+  const { label, value, bar, look } = deck.strip(dial);
+  assert.deepEqual({ label, value, bar, look }, { label: "Speakers", value: "-30.0 dB", bar: 53, look: "muted" }, "red text and a grey bar; the words and the level stay");
   await deck.until(() => offset(sim, "RCA") === -127.5, 3000, "the amp to be muted");
   assert.equal(sim.volume.RCA, -30, "the volume setting stays");
   await deck.until(() => deck.keyState(key) === 1 && deck.title(key) === "Muted", 2000, "the Mute key to agree");
   assert.deepEqual(sim.log.filter((e) => e.cmd.Configuration).map((e) => e.cmd.Action), ["Audition"], "nothing written to flash");
   await sleep(500);
   dial.press();
-  await deck.until(() => offset(sim, "RCA") === -12 && deck.strip(dial).label === "Speakers", 3000, "unmuted at the user's own offset");
+  await deck.until(() => offset(sim, "RCA") === -12 && deck.strip(dial).look === "plain", 3000, "unmuted at the user's own offset");
 });
 
 check("mute: the own offset survives a restart of the plugin while muted", async ({ sim, deck }) => {
@@ -261,7 +265,7 @@ check("mute: a dial that is fixed to one output mutes that one", async ({ sim, d
   dial.press();
   await deck.until(() => offset(sim, "Headphone") === -127.5, 4000, "the headphones to be muted");
   assert.equal(offset(sim, "RCA"), 0);
-  assert.equal(deck.strip(dial).label, "Phones muted");
+  assert.deepEqual([deck.strip(dial).label, deck.strip(dial).look], ["Headphones", "muted"]);
 });
 
 for (const gap of [40, 150]) {

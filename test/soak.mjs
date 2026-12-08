@@ -84,7 +84,8 @@ function expected() {
   const out = sim.output;
   const dsp = sim.settings.DSP[out];
   return {
-    label: sim.muted[out] ? `${out === "RCA" ? "Speakers" : "Phones"} muted` : out === "RCA" ? "Speakers" : "Headphones",
+    label: out === "RCA" ? "Speakers" : "Headphones",
+    look: sim.muted[out] ? "muted" : "plain",
     value: `${sim.volume[out] > 0 ? "+" : ""}${sim.volume[out].toFixed(1)} dB`,
     output: on(out === "RCA"),
     input: on(sim.settings.General["Input Mode"] === "SPDIF"),
@@ -98,7 +99,7 @@ function expected() {
 }
 function shown() {
   const strip = deck.strip(dial);
-  return { label: strip.label, value: strip.value, ...Object.fromEntries(Object.entries(keys).map(([k, h]) => [k, deck.keyState(h)])) };
+  return { label: strip.label, look: strip.look, value: strip.value, ...Object.fromEntries(Object.entries(keys).map(([k, h]) => [k, deck.keyState(h)])) };
 }
 const agrees = () => JSON.stringify(shown()) === JSON.stringify(expected());
 
