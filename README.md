@@ -130,7 +130,7 @@ node test/looks.mjs      backgrounds and key images
 cd com.awot.element-iv.sdPlugin && ELEMENT_IV_NO_CONNECT=1 node ../test/uac.mjs     the UAC2 pin
 ```
 
-On GitHub, `.github/workflows/ci.yml` runs all of these except the soak test for every push, on Windows and on Linux. Pushing a tag such as `v1.9.0` also builds the installer and `element-iv-streamdeck.zip` and attaches them to a release of that name; the tag has to be the version in `manifest.json`.
+On GitHub, `.github/workflows/ci.yml` runs all of these except the soak test for every push, on Windows and on Linux, and then builds the installer. For a tag such as `v1.9.0` it also attaches the installer and `element-iv-streamdeck.zip` to a release of that name; the tag has to be the version in `manifest.json`.
 
 `npx @elgato/cli validate com.awot.element-iv.sdPlugin` checks the manifest and layout; `npx @elgato/cli pack com.awot.element-iv.sdPlugin` makes the installer. `.sdignore` in the plugin folder lists what the installer leaves out: the Stream Deck library's own documentation (23 MB of pictures) and the files the plugin writes while it runs.
 
