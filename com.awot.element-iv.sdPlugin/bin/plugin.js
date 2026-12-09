@@ -76,7 +76,9 @@ const BAR_FLOOR_DB = -80; // bottom of the bar; below this is effectively silent
 const TEXT = "#ffffff";
 const TEXT_MUTED = "#ff3b47";
 // A key's symbol without its tile (on black, say) has nothing but its own colour to show the
-// state with. Mute and Mode, whose symbols are much the same drawing in both states, colour it.
+// state with. The keys whose symbol is much the same drawing in both states colour it: Mute,
+// Mode, EQ Profile, Loudness and Crossfeed. (Output, Input, the DAC filter and the LED show a
+// different drawing for each state.)
 const SYMBOL_MUTED = TEXT_MUTED; // the red the strip turns
 const SYMBOL_ACTIVE = "#ffa62b"; // the amber of the lit tiles
 
@@ -749,6 +751,7 @@ const loudnessKey = new SettingKey({
   uuid: UUID.loudness,
   name: "Loudness",
   glyphs: ["imgs/actions/loudness/off-glyph@2x.png", "imgs/actions/loudness/on-glyph@2x.png"],
+  tints: [null, SYMBOL_ACTIVE],
   path: ["DSP", ACTIVE, "Loudness", "Enabled"],
   values: ["OFF", "ON"],
   label: "Loudness", // no "on" or "off": the amber tile says it
@@ -758,6 +761,7 @@ const crossfeedKey = new SettingKey({
   uuid: UUID.crossfeed,
   name: "Crossfeed",
   glyphs: ["imgs/actions/crossfeed/off-glyph@2x.png", "imgs/actions/crossfeed/on-glyph@2x.png"],
+  tints: [null, SYMBOL_ACTIVE],
   path: ["DSP", ACTIVE, "Crossfeed", "Enabled"],
   values: ["OFF", "ON"],
   label: "Crossfeed",
@@ -809,7 +813,7 @@ amp.on("profiles", () => {
 
 class ProfileKey extends DeckKey {
   constructor() {
-    super(UUID.profile, ["imgs/actions/profile/inactive-glyph@2x.png", "imgs/actions/profile/active-glyph@2x.png"]);
+    super(UUID.profile, ["imgs/actions/profile/inactive-glyph@2x.png", "imgs/actions/profile/active-glyph@2x.png"], [null, SYMBOL_ACTIVE]);
   }
 
   paint(action, settings) {

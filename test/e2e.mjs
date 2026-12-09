@@ -1040,7 +1040,7 @@ check("looks: the last choice wins, also when the one before it took longer to d
   }
 });
 
-check("looks: off their tiles, the Mute and Mode symbols show their state by colour", async ({ sim, deck }) => {
+check("looks: off its tile, a symbol that is the same drawing in both states shows the state by colour", async ({ sim, deck }) => {
   sim.plugged = false; // how a key looks has nothing to do with the amp
   const { PNG } = await import(pathToFileURL(path.join(PLUGIN, "node_modules/pngjs/lib/png.js")));
   /** Green and blue of everything on the key, as a share of its red: [1, 1] is white or grey. */
@@ -1066,6 +1066,9 @@ check("looks: off their tiles, the Mute and Mode symbols show their state by col
     for (const [symbol, title] of [["game", ""], ["night", "Night"], ["movies", "Movie night"]]) {
       await shows(show(MODE, { symbol, title, background }), [white, amber], `Mode ${symbol}, ${background}`);
     }
+    await shows(show("profile", { profileId: "1", background }), [white, amber], `EQ Profile, ${background}`);
+    await shows(show("loudness", { background }), [white, amber], `Loudness, ${background}`);
+    await shows(show("crossfeed", { background }), [white, amber], `Crossfeed, ${background}`);
   }
   await shows(show("output", { background: "black" }), [white, white], "Output, which says it with its picture");
   for (const key of keys) assert.equal(deck.alerts(key), 0);

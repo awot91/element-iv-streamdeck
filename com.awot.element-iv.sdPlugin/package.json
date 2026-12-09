@@ -1,6 +1,6 @@
 {
   "name": "com.awot.element-iv",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "private": true,
   "description": "Stream Deck plugin for the JDS Labs Element IV (volume dial, outputs, inputs, EQ profiles, modes, raw JSON commands)",
   "type": "module",

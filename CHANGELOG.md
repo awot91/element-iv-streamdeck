@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.2
+
+- **EQ Profile, Loudness and Crossfeed show their state by colour too** when the symbol stands without its tile (*Look → Background* set to black, the app's background, a colour or a picture): amber while the profile is in use or the setting is on. Until now they were only brighter than when off. Output, Input, DAC Filter and LED stay as they are, because each of their states has a drawing of its own.
+
 ## 1.9.1
 
 - **Mute and Mode show their state by colour when the symbol stands without its tile.** With *Look → Background* set to black, the app's background, a colour or a picture, the speaker is now red while muted, and a Mode key's symbol is amber while the mode is in use. Until now the colour was only in the tile: on black a mode in use was a slightly warmer white than one that is not, and the muted speaker differed by its stroke alone. The plugin's own keys look as before.
