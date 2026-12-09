@@ -15,15 +15,14 @@ The plugin's own icon (marketplace and category icon) is cut from a second sheet
 same layout, test/icons-source-plugin.jpg, when that file exists: only its last tile (the
 Element IV itself) is used, every key keeps its tile from the main sheet.
 
-The one exception to "only crops" is the Scene key, which the sheet does not have: its symbol
-(a clapperboard) is drawn at the end of this script, on the EQ profile's two tiles with their
-own drawing taken off.
+The sheet has no tile for the Mode key. It gets the EQ profile's two tiles with their own
+drawing taken off; test/mode-symbols.py then draws its symbols on them.
 """
 import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 plugin = Path(sys.argv[1] if len(sys.argv) > 1 else "com.awot.element-iv.sdPlugin")
 source = Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).with_name("icons-source.jpg"))
@@ -337,7 +336,7 @@ KEYS = {
     "actions/set-volume/key": "set-volume",
     "actions/send-json/key": "send-json",
 }
-# The EQ profile's tiles without their drawing, for the Scene key (see the end of the script).
+# The EQ profile's tiles without their drawing, for the Mode key (see the end of the script).
 # The fill is smooth by nature, so a wide blur inside the rim takes out what is left of the drawing.
 def blank_tile(box, kind):
     from scipy.ndimage import gaussian_filter
@@ -435,49 +434,10 @@ for rel, name in KEYS.items():
 
 
 
-# ---- The Scene key ------------------------------------------------------------------
-# A clapperboard in the manner of the other symbols: near-white with a glow on the lit tile,
-# grey on the dark one, a soft shadow under it. Same width and height on the tile as theirs.
-def clapperboard(w, h):
-    """Mask (0..1) of the symbol on a w × h tile."""
-    k = 6
-    size = 0.43 * w * k  # width of the board
-    left, top = (w * k - size) / 2, h * k * DRAWING_CENTRE_Y - size * 0.43
-    at = lambda x, y: (left + x * size, top + y * size)
-    mask = Image.new("L", (w * k, h * k), 0)
-    # the board, in outline like most of the other symbols
-    ImageDraw.Draw(mask).rounded_rectangle([at(0, 0.36), at(1, 0.9)], radius=0.1 * size, outline=255, width=round(0.085 * size))
-    # the clapper: a striped bar, open by a few degrees on its hinge at the left
-    bar = Image.new("L", mask.size, 0)
-    d = ImageDraw.Draw(bar)
-    d.rounded_rectangle([at(0, 0.135), at(1, 0.305)], radius=0.045 * size, fill=255)
-    for i in range(3):
-        x = 0.2 + i * 0.27
-        d.polygon([at(x, 0.12), at(x + 0.115, 0.12), at(x + 0.035, 0.32), at(x - 0.08, 0.32)], fill=0)
-    bar = bar.rotate(13, resample=Image.BICUBIC, center=at(0.03, 0.3))
-    mask = ImageChops.lighter(mask, bar)
-    return np.asarray(mask.resize((w, h), Image.LANCZOS)).astype(float) / 255
-
-
-def scene_tile(blank, lit):
-    h, w = blank.shape[:2]
-    mask = clapperboard(w, h)[..., None]
-    blur = lambda m, r: np.asarray(Image.fromarray((m[..., 0] * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(r))).astype(float)[..., None] / 255
-    shade = np.roll(blur(mask, 5), 5, axis=0) * (0.35 if lit else 0.3)
-    img = blank * (1 - shade)
-    if lit:
-        img = img + (np.array([255, 226, 160]) - img) * blur(mask, 11) * 0.5
-    y = np.linspace(0, 1, h)[:, None, None]
-    top, bottom = (np.array([255.0, 255, 252]), np.array([250.0, 240, 222])) if lit else (np.array([133.0, 135, 148]), np.array([103.0, 105, 118]))
-    return img * (1 - mask) + (top + (bottom - top) * np.clip((y - 0.25) / 0.4, 0, 1)) * mask
-
-
-for state, name, lit in (("inactive", "profile-off", False), ("active", "profile-on", True)):
+# ---- The Mode key's tiles ------------------------------------------------------------
+for state, name in (("inactive", "profile-off"), ("active", "profile-on")):
     x0, y0, x1, y1 = BOXES[name]
-    A[y0:y1, x0:x1] = np.clip(scene_tile(BLANK[name], lit), 0, 255)  # from here on a tile like any other
-    save(cut_tile(BOXES[name]), f"actions/scene/{state}", 72)
-    cut_glyph_only(BOXES[name], kind_of[name]).resize((144, 144), Image.LANCZOS).save(out / f"actions/scene/{state}-glyph@2x.png")
-    if lit:
-        save(tile_only(BOXES[name]), "actions/scene/icon", 20)
+    A[y0:y1, x0:x1] = np.clip(BLANK[name], 0, 255)  # from here on a tile like any other
+    save(cut_tile(BOXES[name]), f"actions/mode/{state}", 72)
 
 print("wrote", len(list(out.rglob("*.png"))), "files under", out)

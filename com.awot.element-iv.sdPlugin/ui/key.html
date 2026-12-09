@@ -46,8 +46,21 @@
       </div>
     </div>
 
-    <!-- ===== Scene ===== -->
+    <!-- ===== Mode ===== (called Scene until 1.7.2; its id and settings keep that name, or keys made then would be lost) -->
     <div data-for="scene" hidden>
+      <sdpi-item label="Symbol">
+        <sdpi-select setting="symbol" placeholder="Tiles (default)">
+          <option value="tiles">Tiles</option>
+          <option value="game">Game</option>
+          <option value="music">Music</option>
+          <option value="pc">PC</option>
+          <option value="movies">Movies</option>
+          <option value="night">Night</option>
+        </sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="Title">
+        <sdpi-textfield setting="title" placeholder="No title, full-size symbol" maxlength="30"></sdpi-textfield>
+      </sdpi-item>
       <sdpi-item label="Input">
         <sdpi-select setting="sceneInput" placeholder="Leave as it is">
           <option value="keep">Leave as it is</option>
@@ -63,7 +76,7 @@
         </sdpi-select>
       </sdpi-item>
       <sdpi-item label="EQ profile">
-        <sdpi-select setting="sceneProfile" datasource="getSceneProfiles" loading="Reading profiles from the Element IV…" placeholder="Leave as it is" show-refresh></sdpi-select>
+        <sdpi-select setting="sceneProfile" datasource="getModeProfiles" loading="Reading profiles from the Element IV…" placeholder="Leave as it is" show-refresh></sdpi-select>
       </sdpi-item>
       <sdpi-item label="Volume (dB)">
         <sdpi-textfield setting="sceneVolume" placeholder="Leave as it is" pattern="^-?\d{1,3}([.,][05])?$"></sdpi-textfield>
@@ -74,7 +87,6 @@
       </div>
       <div class="note">
         Headphones without a level here come on at -40 dB or lower. The level is never above 0 dB.
-        Give the key a title like "PS5".
       </div>
     </div>
 
@@ -158,7 +170,7 @@
         "dac-filter": ["Fast roll-off", "Slow roll-off", "Minimum phase"],
         led: ["LED on", "LED off"],
         profile: ["Profile inactive", "Profile active"],
-        scene: ["Scene inactive", "Scene active"],
+        scene: ["Mode not in use", "Mode in use"],
         "set-volume": ["Key"],
         "send-json": ["Key"],
       };

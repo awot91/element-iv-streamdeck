@@ -77,4 +77,8 @@ What this cannot show is how the real amp and Windows behave in places the simul
 
 **Could the claim show something that never happens?** Yes, for as long as the operation takes, at most a few seconds when the amp hangs. Then the key goes back, with a warning. While the amp is known to be away, no claims are made.
 
+**Why does the code of the Mode key say "scene"?** That was its name until 1.7.2. The Stream Deck app stores every key under its action's id, together with its settings, so those names are data on somebody's computer, like the columns of a database. What the user reads can be renamed at any time; what is stored can only be migrated or left alone, and here there was nothing to gain from migrating it.
+
+**Why does the Mode key have a title field of its own when the app has one?** The size of the symbol depends on whether there is a title, so the plugin has to know that whenever it draws the key. The app's own title is not among the things it is told when a key appears, only when the user changes it, and it overrules the plugin's placement. As a setting it comes with the key, every time.
+
 **What would break first if the amp had ten times as many settings?** The full `Describe` after every change. The next step would be reading back only the branch that was written, if the firmware offers that.

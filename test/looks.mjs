@@ -89,26 +89,26 @@ try {
 
   // ---- keys: symbol on black / colour / app slice / own picture
   const glyph = path.join(pluginSrc, "imgs/actions/input/optical-glyph@2x.png");
-  const black = decode(await keyImageFor({ background: "black" }, 0, glyph, {}));
+  const black = decode(await keyImageFor({ background: "black" }, 0, { glyph }, {}));
   assert.deepEqual([black.width, black.height], [144, 144]);
   assert.deepEqual(px(black, 2, 2), [0, 0, 0, 255]);
   const centre = px(black, 72, 68); // the optical port's red light
   assert.ok(centre[0] > 150 && centre[1] < 120, `symbol drawn on top (got ${centre})`);
-  const col = decode(await keyImageFor({ background: "color", bgColor: "#ff8800" }, 0, glyph, {}));
+  const col = decode(await keyImageFor({ background: "color", bgColor: "#ff8800" }, 0, { glyph }, {}));
   assert.deepEqual(px(col, 2, 2), [255, 136, 0, 255]);
   const keyCtx = { pluginDir, actionUuid: "com.awot.element-iv.input", column: 3, row: 1, deviceId: "@(1)[4057/132/TEST]", settings: { background: "app" } };
-  const app = decode(await keyImageFor({ background: "app" }, 0, glyph, keyCtx));
+  const app = decode(await keyImageFor({ background: "app" }, 0, { glyph }, keyCtx));
   assert.deepEqual(px(app, 2, 2), [0, 0, 200, 255], "key (3,1) sits in the blue half of the app's key background");
-  const noApp = decode(await keyImageFor({ background: "app" }, 0, glyph, { ...keyCtx, column: 0, row: 0, actionUuid: "com.awot.element-iv.mute", settings: {} }));
+  const noApp = decode(await keyImageFor({ background: "app" }, 0, { glyph }, { ...keyCtx, column: 0, row: 0, actionUuid: "com.awot.element-iv.mute", settings: {} }));
   assert.equal(px(noApp, 2, 2)[3], 0, "no key background in the app → transparent around the symbol");
-  assert.equal(await keyImageFor({ background: "tile" }, 0, glyph, {}), null, "plugin's own key → no image override");
-  assert.equal(await keyImageFor({ background: "own" }, 1, glyph, {}), null, "own picture but none chosen for this state → plugin's image");
+  assert.equal(await keyImageFor({ background: "tile" }, 0, { glyph }, {}), null, "plugin's own key → no image override");
+  assert.equal(await keyImageFor({ background: "own" }, 1, { glyph }, {}), null, "own picture but none chosen for this state → plugin's image");
   const ownFile = path.join(root, "mine.png");
   await writeFile(ownFile, solid(300, 100, [9, 8, 7]));
-  const own = decode(await keyImageFor({ background: "own", img1: ownFile }, 1, glyph, {}));
+  const own = decode(await keyImageFor({ background: "own", img1: ownFile }, 1, { glyph }, {}));
   assert.deepEqual([own.width, own.height], [144, 144]);
   assert.deepEqual(px(own, 72, 72), [9, 8, 7, 255], "own picture is cropped to a square and scaled");
-  await assert.rejects(keyImageFor({ background: "own", img0: path.join(root, "missing.png") }, 0, glyph, {}), /not found/);
+  await assert.rejects(keyImageFor({ background: "own", img0: path.join(root, "missing.png") }, 0, { glyph }, {}), /not found/);
   console.log("ok  keys: symbol on black / colour / the app's key background slice; own picture per state; plugin's own tiles untouched");
 
   // ---- raster ops

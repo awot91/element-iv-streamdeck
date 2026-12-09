@@ -29,7 +29,7 @@ const random = () => {
 const int = (a, b) => a + Math.floor(random() * (b - a + 1));
 const pick = (list) => list[int(0, list.length - 1)];
 
-const CEILING = -6; // of the dial; the level key and the scene stay well below it
+const CEILING = -6; // of the dial; the level key and the mode stay well below it
 const START_CAP = -40; // headphones may not go live above this
 
 const sim = new SimElement();
@@ -74,7 +74,7 @@ const keys = {
   led: deck.show("led", { column: 0, row: 1 }),
   "dac-filter": deck.show("dac-filter", { column: 1, row: 1 }),
   profile: deck.show("profile", { column: 2, row: 1, settings: { profileId: "1" } }),
-  scene: deck.show("scene", { column: 3, row: 1, settings: { sceneInput: "SPDIF", sceneOutput: "Headphone", sceneProfile: "0", sceneVolume: "-48" } }),
+  mode: deck.show("scene", { column: 3, row: 1, settings: { sceneInput: "SPDIF", sceneOutput: "Headphone", sceneProfile: "0", sceneVolume: "-48" } }),
 };
 const level = deck.show("set-volume", { column: 4, settings: { target: "-35" } });
 
@@ -94,7 +94,7 @@ function expected() {
     led: on(sim.settings.UI["LED Mode"] === "OFF"),
     "dac-filter": ["FAST ROLLOFF", "SLOW ROLLOFF", "MIN PHASE"].indexOf(sim.settings.DAC["DAC Filter"]),
     profile: on(sim.profiles[1].Active),
-    scene: on(sim.settings.General["Input Mode"] === "SPDIF" && out === "Headphone" && sim.profiles[0].Active),
+    mode: on(sim.settings.General["Input Mode"] === "SPDIF" && out === "Headphone" && sim.profiles[0].Active),
   };
 }
 function shown() {

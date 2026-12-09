@@ -10,7 +10,7 @@
 //   dac-filter  (key)   cycles the DAC reconstruction filter
 //   led         (key)   front LED on/off
 //   profile     (key)   activate an EQ profile stored on the device
-//   scene       (key)   input + output + EQ profile + volume in one press
+//   mode        (key)   input + output + EQ profile + volume in one press
 //   set-volume  (key)   jump to an absolute volume in safe ≤10 dB steps
 //   send-json   (key)   send any JSON command from the protocol doc
 //
@@ -43,14 +43,15 @@ const UUID = {
   dacFilter: `${PLUGIN_UUID}.dac-filter`,
   led: `${PLUGIN_UUID}.led`,
   profile: `${PLUGIN_UUID}.profile`,
-  scene: `${PLUGIN_UUID}.scene`,
+  mode: `${PLUGIN_UUID}.scene`, // its name until 1.7.2; the id stays, or keys made then would be lost
   setVolume: `${PLUGIN_UUID}.set-volume`,
   sendJson: `${PLUGIN_UUID}.send-json`,
 };
 
 const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const LAST_RESPONSE_FILE = path.join(PLUGIN_DIR, "last-response.json");
-const CAPABILITIES_FILE = path.join(PLUGIN_DIR, "capabilities.json");
+const inPlugin = (file) => path.join(PLUGIN_DIR, file);
+const LAST_RESPONSE_FILE = inPlugin("last-response.json");
+const CAPABILITIES_FILE = inPlugin("capabilities.json");
 // Bump when the protocol layer changes in a way that could change the self-test's answers;
 // a cached capabilities.json from an older schema is re-tested instead of trusted.
 const CAPABILITIES_SCHEMA = 2;
@@ -60,7 +61,7 @@ log.setLevel("info"); // "Detailed log" in the Volume dial's panel raises it to 
 const recorder = new FlightRecorder(log);
 const device = new ElementIV({ logger: recorder });
 const amp = new Amp(device, log);
-const store = await new Store(path.join(PLUGIN_DIR, "state.json")).load();
+const store = await new Store(inPlugin("state.json")).load();
 
 // How this firmware wants settings written; refined by the self-test.
 let caps = { partialUpdates: true, valueForm: "bare", audition: true };
@@ -217,7 +218,7 @@ function repaint(part) {
       if (settingsChanged) for (const k of settingKeys) k.paintAll();
       if (settingsChanged || parts.has("profiles")) {
         profileKey.paintAll();
-        sceneKey.paintAll();
+        modeKey.paintAll();
       }
     });
   }
@@ -226,42 +227,61 @@ function repaint(part) {
 for (const part of ["config", "volume", "profiles", "claim", "link"]) amp.on(part, () => repaint(part));
 
 /**
- * Applies the user's choice of key look to an action: the plugin's own tiles (default),
- * or the symbol on black / the Stream Deck app's key background / a colour / a picture,
- * or the user's own picture per state. One image per state is sent with setImage, so
- * setState keeps working as before. `glyphs` lists the symbol file for each state.
+ * Drawing takes a while, and one request can overtake another: of several for the same key,
+ * only the newest may reach it.
  */
-class KeyLook {
-  #applied = new Map(); // action id → { sig, at, images }
+class Newest {
+  #requests = new Map(); // action id → its latest request
 
-  constructor(glyphs) {
-    this.glyphs = glyphs.map((g) => (g ? path.join(PLUGIN_DIR, g) : null));
+  /** Starts a request; the function returned tells whether it is still the newest one. */
+  begin(actionId) {
+    const request = {};
+    this.#requests.set(actionId, request);
+    return () => this.#requests.get(actionId) === request;
   }
 
   forget(actionId) {
+    this.#requests.delete(actionId);
+  }
+}
+
+/**
+ * Applies the user's choice of key look to an action: the plugin's own tiles (default),
+ * or the symbol on black / the Stream Deck app's key background / a colour / a picture,
+ * or the user's own picture per state. One image per state is sent with setImage, so
+ * setState keeps working as before. `files` are the image files for each state, as in key-image.js.
+ */
+class KeyLook {
+  #applied = new Map(); // action id → { sig, at, images }
+  #newest = new Newest();
+
+  forget(actionId) {
     this.#applied.delete(actionId);
+    this.#newest.forget(actionId);
   }
 
-  async apply(action, settings = {}, { force = false } = {}) {
+  async apply(action, files, settings = {}, { force = false } = {}) {
     if (!action.isKey() || action.isInMultiAction()) return;
     const sig = JSON.stringify(settings);
     const prev = this.#applied.get(action.id);
     if (!force && prev && prev.sig === sig && !(followsApp(settings) && Date.now() - prev.at > 3000)) return;
+    const stillWanted = this.#newest.begin(action.id);
     const ctx = { pluginDir: PLUGIN_DIR, actionUuid: action.manifestId, column: action.coordinates?.column ?? 0, row: action.coordinates?.row ?? 0, deviceId: action.device?.id, settings };
     const images = [];
-    for (let i = 0; i < this.glyphs.length; i++) {
+    for (let i = 0; i < files.length; i++) {
       try {
-        images.push(await keyImageFor(settings, i, this.glyphs[i], ctx));
+        images.push(await keyImageFor(settings, i, files[i], ctx));
       } catch (err) {
         complain(action, `${action.manifestId}: key picture for state ${i}: ${err?.message ?? err}`);
-        images.push(null);
+        images.push(await keyImageFor({}, i, files[i]).catch(() => null)); // the plugin's own key instead
       }
     }
+    if (!stillWanted()) return; // the user has chosen something else since, or the key is gone
     const changed = !prev || prev.sig !== sig || images.some((img, i) => img !== prev.images[i]);
     this.#applied.set(action.id, { sig, at: Date.now(), images });
     if (!changed) return;
     for (let i = 0; i < images.length; i++) {
-      send(action.setImage(images[i] ?? undefined, this.glyphs.length > 1 ? { state: i } : undefined));
+      send(action.setImage(images[i] ?? undefined, images.length > 1 ? { state: i } : undefined));
     }
   }
 }
@@ -269,12 +289,23 @@ class KeyLook {
 /** What every key has in common: its settings, its look, and being painted when it appears. */
 class DeckKey extends SingletonAction {
   #settings = new Map(); // action id → settings as the app stores them
-  #look;
+  #look = new KeyLook();
+  #glyphs;
 
-  constructor(uuid, glyphs) {
+  /** `glyphs`: the symbol alone, one file per state. A key whose look depends on its settings overrides images() instead. */
+  constructor(uuid, glyphs = []) {
     super();
     this.manifestId = uuid;
-    this.#look = new KeyLook(glyphs);
+    this.#glyphs = glyphs;
+  }
+
+  /** The image files for each state of a key with these settings: { glyph, tile }, as in key-image.js. */
+  images() {
+    return this.#glyphs.map((glyph) => ({ glyph: inPlugin(glyph) }));
+  }
+
+  #applyLook(action, settings, options) {
+    send(this.#look.apply(action, this.images(settings), settings, options));
   }
 
   settingsOf(action) {
@@ -290,7 +321,7 @@ class DeckKey extends SingletonAction {
 
   /** Re-reads the Stream Deck app's background for keys that follow it. */
   followApp() {
-    for (const action of onDeck(this)) if (followsApp(this.settingsOf(action))) send(this.#look.apply(action, this.settingsOf(action)));
+    for (const action of onDeck(this)) if (followsApp(this.settingsOf(action))) this.#applyLook(action, this.settingsOf(action));
   }
 
   #show(ev, force) {
@@ -299,7 +330,7 @@ class DeckKey extends SingletonAction {
     complaints.delete(ev.action.id);
     if (!ev.action.isKey() || ev.action.isInMultiAction()) return;
     this.paint(ev.action, settings); // from the last readings, at once
-    send(this.#look.apply(ev.action, settings, { force }));
+    this.#applyLook(ev.action, settings, { force });
   }
 
   onWillAppear(ev) {
@@ -339,6 +370,7 @@ class VolumeDial extends SingletonAction {
   #turns = new Map();
   #painted = new Map(); // action id → the strip content last sent, as JSON
   #bg = new Map(); // action id → the background last sent
+  #newestBg = new Newest();
   #status = null; // shown instead of the level while the port is being probed
 
   #normalize(raw = {}) {
@@ -409,6 +441,7 @@ class VolumeDial extends SingletonAction {
 
   /** Sends the strip segment's background if it is not the one already there; black, with a warning, if a picture can't be loaded. */
   async #dress(action, s) {
+    const stillWanted = this.#newestBg.begin(action.id);
     const ctx = { pluginDir: PLUGIN_DIR, actionUuid: UUID.volume, column: action.coordinates?.column ?? 0, deviceId: action.device?.id, settings: s.raw };
     let value;
     try {
@@ -417,7 +450,7 @@ class VolumeDial extends SingletonAction {
       complain(action, `Volume dial background: ${err?.message ?? err}`);
       value = await backgroundFor({ background: "black" });
     }
-    if (this.#bg.get(action.id) === value) return;
+    if (!stillWanted() || this.#bg.get(action.id) === value) return;
     this.#bg.set(action.id, value);
     send(action.setFeedback({ bg: value }));
   }
@@ -453,6 +486,7 @@ class VolumeDial extends SingletonAction {
 
   onWillDisappear(ev) {
     for (const map of [this.#settings, this.#turns, this.#painted, this.#bg]) map.delete(ev.action.id);
+    this.#newestBg.forget(ev.action.id);
   }
 
   // ---- Turning
@@ -491,7 +525,7 @@ class VolumeDial extends SingletonAction {
     const first = turn.output === null;
     if (first && s.mode === "auto" && Date.now() - turn.at >= FRESH_MS) await amp.readConfig(FRESH_MS);
     const mode = this.#modeOf(s);
-    // The other output went live in the middle of the turn (the Output key, a scene): turning
+    // The other output went live in the middle of the turn (the Output key, a Mode key): turning
     // up was not meant for that one. Turning down is welcome anywhere.
     const other = mode !== turn.output;
     if (other && !first) turn.db = Math.min(turn.db, 0);
@@ -769,16 +803,36 @@ class ProfileKey extends DeckKey {
   }
 }
 
-// ---- Scene key ----------------------------------------------------------------
+// ---- Mode key -----------------------------------------------------------------
+
+const MODE_SYMBOLS = ["tiles", "game", "music", "pc", "movies", "night"]; // folders in imgs/actions/mode; the first until the user picks one
 
 /**
- * Input, output, EQ profile and volume in one press, e.g. "PS5" = optical + headphones at
+ * Input, output, EQ profile and volume in one press, e.g. "Game" = optical + headphones at
  * -45 dB. Parts left open stay as they are. Lit while every part it sets (the level aside,
  * which is the dial's business) is what the amp has.
+ *
+ * The user picks a symbol for each key. It fills the key; if the user gives the key a title as
+ * well, it is smaller and the title goes under it. The title is a setting of ours, not the
+ * app's own title field: that one overrules setTitle, sits on the tile's lower rim, and the
+ * plugin hears of it only when it is changed.
+ *
+ * (Its settings are still called scene…, for the same reason as its id.)
  */
-class SceneKey extends DeckKey {
+class ModeKey extends DeckKey {
   constructor() {
-    super(UUID.scene, ["imgs/actions/scene/inactive-glyph@2x.png", "imgs/actions/scene/active-glyph@2x.png"]);
+    super(UUID.mode);
+  }
+
+  static title = (settings) => String(settings.title ?? "").trim();
+
+  images(settings) {
+    const symbol = MODE_SYMBOLS.includes(settings.symbol) ? settings.symbol : MODE_SYMBOLS[0];
+    const size = ModeKey.title(settings) ? "-titled" : "";
+    return ["inactive", "active"].map((state) => {
+      const file = `imgs/actions/mode/${symbol}/${state}${size}`;
+      return { glyph: inPlugin(`${file}-glyph@2x.png`), tile: inPlugin(`${file}@2x.png`) };
+    });
   }
 
   static parts(settings) {
@@ -795,41 +849,34 @@ class SceneKey extends DeckKey {
 
   static isEmpty = ({ input, output, profileId, target }) => !input && !output && profileId === null && target === null;
 
-  /** Scenes need the profile list when one of them sets a profile. */
+  /** Modes need the profile list when one of them sets a profile. */
   get usesProfiles() {
-    return onDeck(this).some((a) => SceneKey.parts(this.settingsOf(a)).profileId !== null);
+    return onDeck(this).some((a) => ModeKey.parts(this.settingsOf(a)).profileId !== null);
   }
 
   paint(action, settings) {
-    const scene = SceneKey.parts(settings);
-    const { input, output, profileId, target } = scene;
+    const { input, output, profileId } = ModeKey.parts(settings);
     const profile = profileId === null ? null : findProfile(profileId);
-    // Whether each part it sets is so; a scene that only sets a level has none and stays dark.
+    // Whether each part it sets is so; a mode that only sets a level has none and stays dark.
     const parts = [
       input !== null && amp.shown(["General", "Input Mode"]) === input,
       output !== null && amp.shown(["General", "Output Mode"]) === output,
       profileId !== null && profile !== null && amp.profileActive(profile),
     ].filter((_, i) => [input, output, profileId][i] !== null);
     send(action.setState(parts.length > 0 && parts.every(Boolean) ? 1 : 0));
-    // One line, and only until the user gives the key a title of its own in the app.
-    let title = "Set up";
-    if (input) title = input === "SPDIF" ? "Optical" : "USB";
-    else if (output) title = OUTPUT_SHORT[output];
-    else if (profileId !== null) title = wrapTitle(profileName(profileId) ?? "EQ").split("\n")[0];
-    else if (target !== null) title = levelTitle(target);
-    send(action.setTitle(lifted(title)));
+    send(action.setTitle(lifted(wrapTitle(ModeKey.title(settings), 10))));
   }
 
   async onKeyDown(ev) {
     const settings = ev.payload.settings ?? {};
-    await attempt(ev.action, "Scene", () => this.run(settings));
+    await attempt(ev.action, "Mode", () => this.run(settings));
   }
 
   async run(settings) {
-    const scene = SceneKey.parts(settings);
-    const { input, output, profileId, target } = scene;
-    if (scene.badLevel) throw new Error(`"${settings.sceneVolume}" is not a level between -127.5 and 0 dB`);
-    if (SceneKey.isEmpty(scene)) throw new Error("nothing chosen for this key");
+    const parts = ModeKey.parts(settings);
+    const { input, output, profileId, target } = parts;
+    if (parts.badLevel) throw new Error(`"${settings.sceneVolume}" is not a level between -127.5 and 0 dB`);
+    if (ModeKey.isEmpty(parts)) throw new Error("nothing chosen for this key");
     const claims = [];
     const expect = (p, value) => {
       if (amp.error) return;
@@ -846,7 +893,7 @@ class SceneKey extends DeckKey {
         const cfg = await amp.readConfig(FRESH_MS);
         const from = amp.activeOutput;
         const to = output ?? from;
-        log.info(`Scene: input ${input ?? "as it is"}, output ${output ?? "as it is"}, profile ${profileId === null ? "as it is" : profileName(profileId) ?? profileId}, level ${target === null ? "as it is" : fmtVol(target)}`);
+        log.info(`Mode: input ${input ?? "as it is"}, output ${output ?? "as it is"}, profile ${profileId === null ? "as it is" : profileName(profileId) ?? profileId}, level ${target === null ? "as it is" : fmtVol(target)}`);
         // Quieter first, on the output we are going to, before it can be heard. Then the EQ:
         // the one step that can be refused (a profile deleted in Core), so it comes before
         // anything is switched. Output after that, and louder last.
@@ -1013,13 +1060,13 @@ async function panelItems(event) {
   }
   const profiles = await amp.exclusive(() => amp.readProfiles());
   const items = profiles.map((p) => ({ label: `${p.Name} (${p.Type === "RCA" ? "speakers" : "headphones"})${p.Active ? " • active" : ""}`, value: String(p.ID) }));
-  if (event === "getSceneProfiles") return [{ label: "Leave as it is", value: "keep" }, ...items];
+  if (event === "getModeProfiles") return [{ label: "Leave as it is", value: "keep" }, ...items];
   return items.length ? items : [{ label: "No profiles saved on the device yet", value: "", disabled: true }];
 }
 
 streamDeck.ui.onSendToPlugin(async (ev) => {
   const event = ev.payload?.event;
-  if (!["getPorts", "getProfiles", "getSceneProfiles"].includes(event)) return;
+  if (!["getPorts", "getProfiles", "getModeProfiles"].includes(event)) return;
   let items;
   try {
     items = await panelItems(event);
@@ -1078,14 +1125,14 @@ device.on("probe", async (ev) => {
 
 const volumeDial = new VolumeDial();
 const profileKey = new ProfileKey();
-const sceneKey = new SceneKey();
-const allKeys = [...settingKeys, profileKey, sceneKey, new SetVolumeKey(), new SendJsonKey()];
+const modeKey = new ModeKey();
+const allKeys = [...settingKeys, profileKey, modeKey, new SetVolumeKey(), new SendJsonKey()];
 for (const a of [volumeDial, ...allKeys]) streamDeck.actions.registerAction(a);
 
 amp.wanted = () => ({
-  any: [volumeDial, ...settingKeys, profileKey, sceneKey].some((a) => onDeck(a).length > 0),
+  any: [volumeDial, ...settingKeys, profileKey, modeKey].some((a) => onDeck(a).length > 0),
   volumes: volumeDial.modesInUse(),
-  profiles: onDeck(profileKey).length > 0 || sceneKey.usesProfiles,
+  profiles: onDeck(profileKey).length > 0 || modeKey.usesProfiles,
 });
 
 device.on("connected", (p) => log.info(`Connected to Element IV on ${p}`));

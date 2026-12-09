@@ -16,6 +16,7 @@ const PLUGIN = path.resolve(process.env.PLUGIN ?? fileURLToPath(new URL("../com.
 const PRODUCT = "JDS Labs Element IV";
 const PAUSE = 3000; // longer than a reading counts as current (FRESH_MS in amp.js)
 const AT_ONCE = 80; // ms; "before the amp can have answered"
+const MODE = "scene"; // the Mode key's id: it was called Scene until 1.7.2, and keys made then have to go on working
 
 const checks = [];
 /** check(name, [{ fresh: true } = no self-test result yet,] run) */
@@ -30,6 +31,10 @@ const offset = (sim, out) => sim.settings.DSP[out]["Output Offset"].Offset;
 /** A JSON file the plugin writes, or null while it is missing or half written. */
 const json = (deck, name) => readFile(path.join(deck.pluginDir, name), "utf8").then(JSON.parse).catch(() => null);
 const actions = (sim, from = 0) => sim.log.slice(from).map((e) => e.cmd.Action);
+/** The image a key shows for one of its states, as it was sent to the app. */
+const image = (key, state) => key.sent().findLast((m) => m.event === "setImage" && m.payload.state === state)?.payload.image;
+/** One of the plugin's own pictures, in the form in which it is sent to the app. */
+const picture = async (file) => `data:image/png;base64,${(await readFile(path.join(PLUGIN, "imgs/actions", file))).toString("base64")}`;
 /** Every label a key has been given, blank ones left out. */
 const words = (key) => key.sent().filter((m) => m.event === "setTitle").map((m) => m.payload.title.trim()).filter(Boolean);
 
@@ -429,7 +434,7 @@ check("profiles: while the amp is off, a key keeps the name of its profile", asy
   assert.equal(deck.title(other), "Pick a\nprofile");
 });
 
-// ---- Multi Actions and scenes ----------------------------------------------------
+// ---- Multi Actions and modes -----------------------------------------------------
 
 check("multi action: each step sets the state picked for it, in order, on the right output", async ({ sim, deck }) => {
   sim.volume.Headphone = -10;
@@ -452,48 +457,46 @@ check("multi action: each step sets the state picked for it, in order, on the ri
   }
 });
 
-check("scene: optical + headphones + EQ at -45 dB, quiet before it is live, lit at once", async ({ sim, deck }) => {
+check("mode: optical + headphones + EQ at -45 dB, quiet before it is live, lit at once", async ({ sim, deck }) => {
   sim.volume.Headphone = -18;
   await deck.launch();
   const dial = deck.show("volume");
-  const ps5 = deck.show("scene", { column: 1, settings: { sceneInput: "SPDIF", sceneOutput: "Headphone", sceneProfile: "1", sceneVolume: "-45" } });
-  const pc = deck.show("scene", { column: 2, settings: { sceneInput: "USB", sceneOutput: "RCA" } });
+  const game = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneOutput: "Headphone", sceneProfile: "1", sceneVolume: "-45" } });
+  const pc = deck.show(MODE, { column: 2, settings: { sceneInput: "USB", sceneOutput: "RCA" } });
   await ready(deck, dial);
-  await deck.until(() => deck.keyState(pc) === 1 && deck.keyState(ps5) === 0, 4000, "PC lit, PS5 dark");
-  assert.equal(deck.title(ps5), "Optical");
+  await deck.until(() => deck.keyState(pc) === 1 && deck.keyState(game) === 0, 4000, "PC lit, Game dark");
   await released(deck, sim);
   const from = deck.sent.length;
-  const t = ps5.keyDown();
-  const lit = await deck.waitFor((m) => m.context === ps5.context && m.event === "setState" && m.payload.state === 1, 2000, "PS5 lit", from);
+  const t = game.keyDown();
+  const lit = await deck.waitFor((m) => m.context === game.context && m.event === "setState" && m.payload.state === 1, 2000, "Game lit", from);
   assert.ok(lit.t - t < AT_ONCE);
   await deck.until(() => sim.output === "Headphone", 6000, "the headphones to be live");
   assert.equal(sim.log.find((e) => e.cmd.Configuration?.General?.["Output Mode"]).volume.Headphone, -45, "at -45 dB before it could be heard");
   await sleep(1500);
   assert.deepEqual([sim.settings.General["Input Mode"], sim.profiles[1].Active, sim.volume], ["SPDIF", true, { Headphone: -45, RCA: -30 }]);
-  assert.deepEqual([deck.keyState(ps5), deck.keyState(pc), deck.strip(dial).label, deck.strip(dial).value], [1, 0, "Headphones", "-45.0 dB"]);
+  assert.deepEqual([deck.keyState(game), deck.keyState(pc), deck.strip(dial).label, deck.strip(dial).value], [1, 0, "Headphones", "-45.0 dB"]);
   // Turning the dial afterwards does not put the key out: the level is the dial's business.
   dial.rotate(3);
   await deck.until(() => sim.volume.Headphone === -42, 3000, "-42 dB");
-  assert.equal(deck.keyState(ps5), 1);
+  assert.equal(deck.keyState(game), 1);
   sim.settings.General["Input Mode"] = "USB"; // changed on the amp
   dial.tap();
-  await deck.until(() => deck.keyState(ps5) === 0, 3000, "PS5 dark");
+  await deck.until(() => deck.keyState(game) === 0, 3000, "Game dark");
 });
 
-check("scene: without a level, headphones come on at -40 dB or lower", async ({ sim, deck }) => {
+check("mode: without a level, headphones come on at -40 dB or lower", async ({ sim, deck }) => {
   sim.volume.Headphone = -5;
   await deck.launch();
-  const key = deck.show("scene", { settings: { sceneOutput: "Headphone" } });
+  const key = deck.show(MODE, { settings: { sceneOutput: "Headphone" } });
   await sleep(700);
-  assert.equal(deck.title(key), "Phones");
   key.keyDown();
   await deck.until(() => sim.output === "Headphone", 5000, "the headphones to be live");
   assert.equal(sim.log.find((e) => e.cmd.Configuration?.General?.["Output Mode"]).volume.Headphone, -40);
 });
 
-check("scene: turning up comes last", async ({ sim, deck }) => {
+check("mode: turning up comes last", async ({ sim, deck }) => {
   await deck.launch();
-  const key = deck.show("scene", { settings: { sceneInput: "SPDIF", sceneVolume: "-20" } });
+  const key = deck.show(MODE, { settings: { sceneInput: "SPDIF", sceneVolume: "-20" } });
   await sleep(700);
   key.keyDown();
   await deck.until(() => sim.volume.RCA === -20, 5000, "-20 dB");
@@ -503,23 +506,72 @@ check("scene: turning up comes last", async ({ sim, deck }) => {
   assert.equal(sim.output, "RCA");
 });
 
-check("scene: a deleted EQ profile stops it before anything is switched", async ({ sim, deck }) => {
+check("mode: a deleted EQ profile stops it before anything is switched", async ({ sim, deck }) => {
   await deck.launch();
-  const key = deck.show("scene", { settings: { sceneInput: "SPDIF", sceneOutput: "Headphone", sceneProfile: "77", sceneVolume: "-45" } });
+  const key = deck.show(MODE, { settings: { sceneInput: "SPDIF", sceneOutput: "Headphone", sceneProfile: "77", sceneVolume: "-45" } });
   await sleep(700);
   key.keyDown();
   await deck.until(() => deck.alerts(key) === 1, 5000, "the warning");
   assert.deepEqual([sim.output, sim.settings.General["Input Mode"], deck.keyState(key)], ["RCA", "USB", 0]);
 });
 
-check("scene: one that is not set up says so", async ({ sim, deck }) => {
+check("mode: one that is not set up warns and changes nothing", async ({ sim, deck }) => {
   await deck.launch();
-  const key = deck.show("scene");
+  const key = deck.show(MODE);
   await sleep(500);
-  assert.equal(deck.title(key), "Set up");
   key.keyDown();
   await deck.until(() => deck.alerts(key) === 1, 2000, "the warning");
   assert.equal(sim.log.filter((e) => e.cmd.Configuration).length, 0);
+});
+
+check("mode: the symbol fills the key; with a title it is smaller and the title sits under it", async ({ sim, deck }) => {
+  sim.plugged = false; // how the key looks has nothing to do with the amp
+  const looks = async (key, size, title) => {
+    const want = [await picture(`mode/${size.replace("*", "inactive")}@2x.png`), await picture(`mode/${size.replace("*", "active")}@2x.png`)];
+    await deck.until(() => image(key, 0) === want[0] && image(key, 1) === want[1] && key.last("setTitle")?.payload.title === title, 2000, `${size} with the title ${JSON.stringify(title)}`);
+  };
+  await deck.launch();
+  const key = deck.show(MODE, { settings: { symbol: "game" } });
+  await looks(key, "game/*", "");
+  assert.ok(key.last("setImage").t - key.shownAt < 150, `the symbol came after ${key.last("setImage").t - key.shownAt} ms`);
+  key.setSettings({ symbol: "game", title: "Game" });
+  await looks(key, "game/*-titled", "Game\n"); // the empty line lifts it off the tile's lower rim, like every other label
+  key.setSettings({ symbol: "night", title: " Movie night " });
+  await looks(key, "night/*-titled", "Movie\nnight\n");
+  key.setSettings({ symbol: "night", title: "  " });
+  await looks(key, "night/*", "");
+  key.setSettings({ symbol: "no such thing" });
+  await looks(key, "tiles/*", "");
+  await looks(deck.show(MODE, { column: 1 }), "tiles/*", "");
+  assert.equal(deck.alerts(key), 0);
+});
+
+check("mode: every symbol offered in the panel can be shown, on every background", async ({ deck }) => {
+  const panel = await readFile(path.join(PLUGIN, "ui/key.html"), "utf8");
+  const offered = [...panel.match(/setting="symbol"[\s\S]*?<\/sdpi-select>/)[0].matchAll(/<option value="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(offered, ["tiles", "game", "music", "pc", "movies", "night"]);
+  await deck.launch();
+  const seen = new Set();
+  for (const [i, symbol] of offered.entries()) {
+    for (const title of ["", "Title"]) {
+      for (const background of ["tile", "black"]) {
+        const key = deck.show(MODE, { settings: { symbol, title, background }, context: `${symbol}-${title}-${background}`, column: i % 4 });
+        await deck.until(() => image(key, 0) && image(key, 1), 2000, `${symbol}, ${title || "no title"}, ${background}`);
+        seen.add(image(key, 0)).add(image(key, 1));
+        assert.equal(deck.alerts(key), 0);
+      }
+    }
+  }
+  assert.equal(seen.size, offered.length * 2 * 2 * 2, "no two of them look the same");
+});
+
+check("mode: without the user's own picture the key falls back to its symbol, not to an empty tile", async ({ deck }) => {
+  await deck.launch();
+  const key = deck.show(MODE, { settings: { symbol: "pc", background: "own", img1: path.join(deck.root, "gone.png") } });
+  await deck.until(() => image(key, 0) && image(key, 1), 2000, "both images");
+  assert.equal(image(key, 0), await picture("mode/pc/inactive@2x.png"), "none chosen for this state");
+  assert.equal(image(key, 1), await picture("mode/pc/active@2x.png"), "chosen, but the file is gone");
+  assert.equal(deck.alerts(key), 1);
 });
 
 check("dial: press, tap and long touch do what the panel says, and the app is told", async ({ sim, deck }) => {
@@ -731,15 +783,15 @@ check("send json: answers land in last-response.json; nonsense is refused and ha
 check("panels: ports and profiles for the dropdowns, errors in words", async ({ sim, deck }) => {
   await deck.launch();
   const dial = deck.show("volume");
-  const key = deck.show("scene", { column: 1 });
+  const key = deck.show(MODE, { column: 1 });
   await ready(deck, dial);
   const ports = await deck.askPanel(dial, "volume", "getPorts");
   assert.deepEqual(ports.items.map((i) => i.value), ["auto", "COM3", "COM7"]);
   assert.match(ports.items[2].label, /✓ Element IV/);
   const profiles = await deck.askPanel(key, "profile", "getProfiles");
   assert.deepEqual(profiles.items[0], { label: "DCA E3 Harman (headphones) • active", value: "0" });
-  const scene = await deck.askPanel(key, "scene", "getSceneProfiles");
-  assert.deepEqual(scene.items.map((i) => i.value), ["keep", "0", "1", "2", "3"]);
+  const mode = await deck.askPanel(key, MODE, "getModeProfiles");
+  assert.deepEqual(mode.items.map((i) => i.value), ["keep", "0", "1", "2", "3"]);
   await released(deck, sim);
   sim.busy = true;
   const busy = await deck.askPanel(key, "profile", "getProfiles");
@@ -778,6 +830,25 @@ check("looks: a background changed in the Stream Deck app shows up by itself, on
   assert.deepEqual([backgrounds(), images()], [1, 2], "nothing sent while nothing changes");
   await setPage("b.png");
   await deck.until(() => backgrounds() === 2, 8000, "the new background");
+});
+
+check("looks: the last choice wins, also when the one before it took longer to draw", async ({ deck }) => {
+  await deck.launch();
+  const key = deck.show(MODE, { settings: { symbol: "game" } });
+  const dial = deck.show("volume", { settings: { background: "black" } });
+  const strip = () => deck.strip(dial).raw.bg;
+  await deck.until(() => image(key, 1) && strip(), 2000, "the first images");
+  const black = strip();
+  for (let i = 0; i < 5; i++) {
+    // The app's files have to be looked through for the first choice; the second one is in memory or quickly drawn.
+    key.setSettings({ symbol: "game", background: "app" });
+    key.setSettings({ symbol: "game" });
+    dial.setSettings({ background: "app" });
+    dial.setSettings({ background: "black" });
+    await sleep(150);
+    assert.equal(image(key, 1), await picture("mode/game/active@2x.png"), `the key, round ${i + 1}`);
+    assert.equal(strip(), black, `the strip, round ${i + 1}`);
+  }
 });
 
 check("looks: a picture that is gone is reported once, not every few seconds", async ({ deck }) => {

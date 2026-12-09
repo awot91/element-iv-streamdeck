@@ -23,7 +23,7 @@ export function preview(level, want, ceiling) {
 }
 
 /**
- * The target typed on a Set Volume key or scene, or null when it is not a usable level.
+ * The target typed on a Set Volume or Mode key, or null when it is not a usable level.
  * Levels this plugin sets on its own are attenuation, so "45" can only mean -45 dB; taking it
  * literally and clamping it to the 0 dB limit would jump to the loudest level there is.
  */

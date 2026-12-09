@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- **The Scene key is now called Mode, and every Mode key has its own symbol:** Game, Music, PC, Movies or Night (plain tiles until you pick one).
+- **A title is optional.** Without one the symbol fills the key. With one, typed in the key's settings, the symbol is smaller and the title sits under it.
+- Scene keys you already have are Mode keys now and still set what they did. They no longer label themselves (*Optical*, *Phones*). If one keeps showing a title you typed in the Stream Deck app itself, delete that key and drag in a new one.
+- Fixed: changing a background twice in quick succession could end on the first choice instead of the last.
+
 ## 1.7.2
 
 - **The Mute key has no words any more:** a speaker, or a struck-out one on red.
