@@ -77,6 +77,8 @@ There is no amp in a test run, so the tests build one. `test/rig/` starts the **
 - **`e2e.mjs`**: some seventy checks, one situation each, down to "the headphones were at −45 dB *at the moment* the output was switched".
 - **`soak.mjs`**: random use and random trouble. After every command it checks the rules that may never be broken (no step above the ceiling, headphones never go live above −40 dB), and after every round that the deck shows what the amp has. To see whether it can fail at all, it was run against deliberately broken copies of the plugin.
 
+Every push to GitHub runs all of it but the soak test, on Linux and on Windows. Windows matters: it is where the plugin lives, and until 1.9 the tests had only ever run on Linux.
+
 What this cannot show is how the real amp and Windows behave in places the simulation has wrong. For that reason the byte sequences that are known to work with the real device, including how the port is opened, were left exactly as they were.
 
 ## Questions worth having an answer to

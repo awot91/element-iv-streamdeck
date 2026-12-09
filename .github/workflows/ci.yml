@@ -1,0 +1,105 @@
+# Every push: all test suites on Windows (where the plugin lives) and on Linux.
+# A tag such as v1.9.0: the same, then the installer and the zip, attached to a release of that name.
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLUGIN_DIR: com.awot.element-iv.sdPlugin
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: Leave line endings as they are
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24 # the version the Stream Deck app runs the plugin with (manifest.json)
+          cache: npm
+          cache-dependency-path: ${{ env.PLUGIN_DIR }}/package-lock.json
+      - name: Install the plugin's libraries
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: npm ci
+      - name: Manifest and layout
+        run: npx --yes @elgato/cli@1 validate "$PLUGIN_DIR" --no-update-check
+      - name: Volume arithmetic, queue, memory, log
+        run: node test/units.mjs
+      - name: Key images and backgrounds
+        run: node test/looks.mjs
+      - name: Protocol, framing probe, self-test
+        run: node test/simulate.mjs
+      - name: UAC2 pin
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: node ../test/uac.mjs
+        env:
+          ELEMENT_IV_NO_CONNECT: "1"
+      - name: End to end, against the simulated amp
+        run: node test/e2e.mjs
+        env:
+          JOBS: "2" # the runners have two cores
+
+  release:
+    name: Installer for ${{ github.ref_name }}
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ env.PLUGIN_DIR }}/package-lock.json
+      - name: The tag has to be the version in manifest.json
+        run: |
+          version=$(node -p "require('./$PLUGIN_DIR/manifest.json').Version")
+          if [ "v${version%.0}" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but manifest.json says $version"
+            exit 1
+          fi
+      - name: Install the plugin's libraries
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: npm ci --omit=dev
+      - name: Build the installer and the zip
+        run: |
+          mkdir dist
+          npx --yes @elgato/cli@1 pack "$PLUGIN_DIR" --output dist --no-update-check --no-file-list
+          # for installing by hand: the plugin folder with its libraries, as the README describes
+          zip -q -r -X dist/element-iv-streamdeck.zip README.md CHANGELOG.md docs test "$PLUGIN_DIR" \
+            -x "$PLUGIN_DIR/node_modules/@elgato/streamdeck/docs/*" "$PLUGIN_DIR/logs/*" "$PLUGIN_DIR/*.json.tmp" "$PLUGIN_DIR/state.json" "$PLUGIN_DIR/last-response.json"
+          ls -l dist
+      - name: What is new in this version
+        run: awk -v heading="## ${GITHUB_REF_NAME#v}" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > dist/notes.md
+      - name: Attach both to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.streamDeckPlugin dist/element-iv-streamdeck.zip --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/*.streamDeckPlugin dist/element-iv-streamdeck.zip --title "$GITHUB_REF_NAME" --notes-file dist/notes.md --verify-tag
+          fi

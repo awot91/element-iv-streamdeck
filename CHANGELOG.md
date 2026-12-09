@@ -7,6 +7,7 @@
 - **Room for a two-line title on a Mode key.** A title of more than ten letters wraps, and the picture is then smaller and higher, so the words no longer run across it. A third line still does.
 - Stream Deck library 3.0.7 (was 3.0.3). This clears two known weaknesses in libraries it brings along.
 - The self-test's result is no longer in `capabilities.json`, so deleting that file no longer runs the test again. It runs again by itself after a firmware update.
+- For development: GitHub runs the tests for every push, on Windows and Linux, and builds the installer for a version tag.
 
 ## 1.8.1
 
