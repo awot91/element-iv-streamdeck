@@ -10,15 +10,20 @@
 //       .Actions["col,row"] → the action (keypad) or { Actions: [action] } (encoder)
 // The plugin folder itself lives at <StreamDeck>/Plugins/<plugin>, which is how we find it.
 
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 const SCAN_MAX_AGE_MS = 2000;
 let scan = { at: 0, root: null, profiles: [] };
 
-async function readJson(file) {
+const modified = (file) => stat(file).then((s) => s.mtimeMs, () => 0);
+
+/** A manifest with where it came from and when that was written, or null. */
+async function readManifest(dir) {
+  const file = path.join(dir, "manifest.json");
   try {
-    return JSON.parse(await readFile(file, "utf8"));
+    const mtimeMs = await modified(file); // before reading: a change during the read counts as a change
+    return { file, mtimeMs, manifest: JSON.parse(await readFile(file, "utf8")) };
   } catch {
     return null;
   }
@@ -36,15 +41,15 @@ export async function scanProfiles(pluginDir) {
   for (const entry of await readdir(root).catch(() => [])) {
     if (!entry.toLowerCase().endsWith(".sdprofile")) continue;
     const dir = path.join(root, entry);
-    const manifest = await readJson(path.join(dir, "manifest.json"));
-    if (!manifest) continue;
+    const own = await readManifest(dir);
+    if (!own) continue;
     const pages = [];
     for (const p of await readdir(path.join(dir, "Profiles")).catch(() => [])) {
       const pageDir = path.join(dir, "Profiles", p);
-      const pm = await readJson(path.join(pageDir, "manifest.json"));
-      if (pm) pages.push({ id: p.toLowerCase(), dir: pageDir, manifest: pm });
+      const page = await readManifest(pageDir);
+      if (page) pages.push({ id: p.toLowerCase(), dir: pageDir, ...page });
     }
-    profiles.push({ dir, manifest, pages });
+    profiles.push({ dir, ...own, pages });
   }
   scan = { at: Date.now(), root, profiles };
   return profiles;
@@ -60,11 +65,31 @@ function actionsAt(controller, column, row) {
   return Array.isArray(slot.Actions) ? slot.Actions : [slot];
 }
 
+// Keys and strips that follow the app ask every few seconds. What was found for a slot stays
+// good as long as the two manifests it came from are unchanged, so asking again costs two
+// file dates instead of reading every profile. Once a minute it is looked up from scratch.
+const found = new Map(); // slot → { file, sources: [{ file, mtimeMs }], at }
+const FOUND_MAX_AGE_MS = 60_000;
+
 /**
  * The background file the app has for this slot, or null when none is set.
  * `controller` is "Encoder" (touch strip) or "Keypad" (keys).
  */
-export async function appBackgroundFile({ pluginDir, controller, actionUuid, column, row = 0, deviceId, settings }) {
+export async function appBackgroundFile(slot) {
+  const key = JSON.stringify([slot.pluginDir, slot.controller, slot.actionUuid, slot.column, slot.row ?? 0, slot.deviceId, slot.settings ?? null]);
+  const last = found.get(key);
+  if (last && Date.now() - last.at < FOUND_MAX_AGE_MS) {
+    const dates = await Promise.all(last.sources.map((s) => modified(s.file)));
+    if (last.sources.every((s, i) => s.mtimeMs === dates[i])) return last.file;
+    scan.at = 0; // something was written: the scan is out of date as well
+  }
+  const result = await findBackground(slot);
+  if (found.size > 100) found.clear();
+  found.set(key, { ...result, at: Date.now() });
+  return result.file;
+}
+
+async function findBackground({ pluginDir, controller, actionUuid, column, row = 0, deviceId, settings }) {
   const profiles = await scanProfiles(pluginDir);
   const settingsJson = settings ? JSON.stringify(settings) : null;
   const ranked = [...profiles].sort((a, b) => (b.manifest?.Device?.UUID === deviceId) - (a.manifest?.Device?.UUID === deviceId));
@@ -88,12 +113,13 @@ export async function appBackgroundFile({ pluginDir, controller, actionUuid, col
     // The page may not be written yet (a slot just filled): fall back to the current page
     // of the profile for this device.
     const profile = ranked[0];
-    if (!profile) return null;
+    if (!profile) return { file: null, sources: [] };
     const current = String(profile.manifest?.Pages?.Current ?? "").toLowerCase();
     best = { score: 0, profile, page: profile.pages.find((p) => p.id === current) ?? null };
   }
+  const sources = [best.profile, best.page].filter(Boolean).map(({ file, mtimeMs }) => ({ file, mtimeMs }));
   const ctrl = best.page ? controllerOf(best.page, controller) : null;
-  if (ctrl?.Background) return path.join(best.page.dir, ctrl.Background);
+  if (ctrl?.Background) return { file: path.join(best.page.dir, ctrl.Background), sources };
   const deviceWide = best.profile.manifest?.Backgrounds?.[controller];
-  return deviceWide ? path.join(best.profile.dir, deviceWide) : null;
+  return { file: deviceWide ? path.join(best.profile.dir, deviceWide) : null, sources };
 }

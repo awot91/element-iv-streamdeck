@@ -89,7 +89,7 @@ export async function appBackground(ctx) {
   if (!appCache.has(key)) {
     let img = await loadRaster(file);
     if (img.width !== STRIP_W * STRIP_SEGMENTS || img.height !== STRIP_H) img = resizeCover(img, STRIP_W * STRIP_SEGMENTS, STRIP_H);
-    appCache.clear();
+    if (appCache.size >= 16) appCache.clear(); // enough for every dial on a few pages
     appCache.set(key, toDataUrl(crop(img, ctx.column * STRIP_W, 0, STRIP_W, STRIP_H)));
   }
   return { value: appCache.get(key), file };

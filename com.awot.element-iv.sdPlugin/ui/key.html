@@ -1,13 +1,10 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
-    <script src="https://sdpi-components.dev/releases/v3/sdpi-components.js"></script>
-    <style>
-      .note { color: #9a9a9a; font-size: 11px; margin: 10px 10px 4px; line-height: 1.4; }
-      .heading { color: #c8c8c8; font-size: 11px; font-weight: 600; margin: 16px 10px 2px; text-transform: uppercase; letter-spacing: 0.04em; }
-      [hidden] { display: none !important; }
-    </style>
+    <script src="sdpi-components.js"></script>
+    <script src="panel.js"></script>
+    <link rel="stylesheet" href="panel.css" />
   </head>
   <body>
     <!-- ===== Output ===== -->
@@ -49,21 +46,87 @@
       </div>
     </div>
 
+    <!-- ===== Mode ===== (called Scene until 1.7.2; its id and settings keep that name, or keys made then would be lost) -->
+    <div data-for="scene" hidden>
+      <sdpi-item label="Symbol">
+        <sdpi-select setting="symbol" placeholder="Tiles (default)">
+          <option value="tiles">Tiles</option>
+          <option value="game">Game Mode</option>
+          <option value="music">Music</option>
+          <option value="pc">PC</option>
+          <option value="movies">Movies</option>
+          <option value="night">Night</option>
+        </sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="Title">
+        <sdpi-textfield setting="title" placeholder="No title, full-size symbol" maxlength="21"></sdpi-textfield>
+      </sdpi-item>
+      <sdpi-item label="Input">
+        <sdpi-select setting="sceneInput" placeholder="Leave as it is">
+          <option value="keep">Leave as it is</option>
+          <option value="USB">USB</option>
+          <option value="SPDIF">Optical (S/PDIF)</option>
+        </sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="Output">
+        <sdpi-select setting="sceneOutput" placeholder="Leave as it is">
+          <option value="keep">Leave as it is</option>
+          <option value="Headphone">Headphones</option>
+          <option value="RCA">RCA / speakers</option>
+        </sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="EQ profile">
+        <sdpi-select setting="sceneProfile" datasource="getModeProfiles" loading="Reading profiles from the Element IV…" placeholder="Leave as it is" show-refresh></sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="Volume (dB)">
+        <sdpi-textfield setting="sceneVolume" placeholder="Leave as it is" pattern="^-?\d{1,3}([.,][05])?$"></sdpi-textfield>
+      </sdpi-item>
+      <sdpi-item label="Loudness">
+        <sdpi-select setting="loudness" placeholder="Leave as it is">
+          <option value="keep">Leave as it is</option>
+          <option value="ON">On</option>
+          <option value="OFF">Off</option>
+        </sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="Crossfeed">
+        <sdpi-select setting="crossfeed" placeholder="Leave as it is">
+          <option value="keep">Leave as it is</option>
+          <option value="ON">On</option>
+          <option value="OFF">Off</option>
+        </sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="LED">
+        <sdpi-select setting="led" placeholder="Leave as it is">
+          <option value="keep">Leave as it is</option>
+          <option value="ON">On</option>
+          <option value="OFF">Off</option>
+        </sdpi-select>
+      </sdpi-item>
+      <div class="note">
+        One press sets all of it, in a safe order: the output is turned down before it goes live and up only at the very end.
+        The key lights up while the amp is set this way; the level does not count, that is the dial's business.
+      </div>
+      <div class="note">
+        Headphones without a level here come on at -40 dB or lower. The level is never above 0 dB.
+        Loudness and crossfeed are set for the output the mode ends on.
+      </div>
+    </div>
+
     <!-- ===== Set volume ===== -->
     <div data-for="set-volume" hidden>
       <sdpi-item label="Output">
         <sdpi-select setting="mode" placeholder="Active output (default)">
           <option value="auto">Active output</option>
-          <option value="Headphone">Headphone</option>
+          <option value="Headphone">Headphones</option>
           <option value="RCA">RCA / speakers</option>
         </sdpi-select>
       </sdpi-item>
       <sdpi-item label="Target (dB)">
-        <sdpi-textfield setting="target" placeholder="-40" pattern="^-?\d{1,3}(\.[05])?$"></sdpi-textfield>
+        <sdpi-textfield setting="target" placeholder="-40" pattern="^-?\d{1,3}([.,][05])?$"></sdpi-textfield>
       </sdpi-item>
       <div class="note">
-        Walks the volume there in steps of at most 10 dB. Allowed range is -127.5 to 0 dB; anything above 0 dB (high gain) is refused on purpose.
-        Give the key a title like "IEMs -45".
+        Walks the volume there in steps of at most 10 dB. Allowed range is -127.5 to 0 dB; this key never goes into high gain,
+        so "45" without the minus sign means -45 dB too. The key shows the level unless you give it a title like "IEMs".
       </div>
     </div>
 
@@ -75,7 +138,7 @@
       <div class="note">
         Any command from the JDS Labs protocol doc. <code>"Product"</code> is added for you.
         Leave it empty to send <code>Describe</code>, which lists every setting the device exposes.
-        The reply is written to <code>last-response.json</code> in the plugin folder and to the plugin log.
+        The reply is written to <code>last-response.json</code> in the plugin folder.
       </div>
     </div>
 
@@ -83,7 +146,7 @@
     <div class="heading">Look</div>
 
     <sdpi-item label="Background">
-      <sdpi-select setting="background" placeholder="Plugin's own key (default)">
+      <sdpi-select setting="background" data-default="tile" placeholder="Plugin's own key (default)">
         <option value="tile">Plugin's own key</option>
         <option value="app">Stream Deck app background</option>
         <option value="black">Symbol on black</option>
@@ -93,32 +156,33 @@
       </sdpi-select>
     </sdpi-item>
 
-    <div id="look-app" hidden>
+    <div data-when="background=app" hidden>
       <div class="note">
         Shows the key background set in the Stream Deck app (right-click the key area → Set Background), with this key's symbol on top.
         With no background set in the app, the symbol sits on black.
       </div>
     </div>
 
-    <div id="look-color" hidden>
+    <div data-when="background=color" hidden>
       <sdpi-item label="Colour">
         <sdpi-color setting="bgColor"></sdpi-color>
       </sdpi-item>
     </div>
 
-    <div id="look-image" hidden>
+    <div data-when="background=image" hidden>
       <sdpi-item label="Picture">
         <sdpi-file setting="bgImage" accept=".png,.jpg,.jpeg" label="Choose picture…"></sdpi-file>
       </sdpi-item>
       <div class="note">PNG or JPEG, under 3 MB. It is cropped to a square and scaled to the key; the symbol is drawn on top.</div>
     </div>
 
-    <div id="look-own" hidden>
+    <div data-when="background=own" hidden>
       <div id="own-pickers"></div>
       <div class="note">One picture per state, PNG or JPEG under 3 MB, cropped to a square. A state with no picture keeps the plugin's own image.</div>
     </div>
 
     <script>
+      // The states of each action, in the order of the manifest: one picture can be chosen for each.
       const STATES = {
         output: ["Headphones live", "Speakers live"],
         input: ["USB", "Optical"],
@@ -128,16 +192,17 @@
         "dac-filter": ["Fast roll-off", "Slow roll-off", "Minimum phase"],
         led: ["LED on", "LED off"],
         profile: ["Profile inactive", "Profile active"],
+        scene: ["Mode not in use", "Mode in use"],
         "set-volume": ["Key"],
         "send-json": ["Key"],
       };
 
-      function showFor(kind) {
+      // One panel serves every key; show the part for the action it was opened for.
+      SDPIComponents.streamDeckClient.getConnectionInfo().then(({ actionInfo }) => {
+        const kind = actionInfo.action.split(".").pop();
         for (const el of document.querySelectorAll("[data-for]")) el.hidden = el.dataset.for !== kind;
-        const labels = STATES[kind] ?? ["State 1", "State 2", "State 3"];
         const holder = document.getElementById("own-pickers");
-        holder.innerHTML = "";
-        labels.forEach((label, i) => {
+        for (const [i, label] of (STATES[kind] ?? []).entries()) {
           const item = document.createElement("sdpi-item");
           item.setAttribute("label", label);
           const file = document.createElement("sdpi-file");
@@ -146,30 +211,8 @@
           file.setAttribute("label", "Choose picture…");
           item.appendChild(file);
           holder.appendChild(item);
-        });
-      }
-
-      async function detectKind() {
-        try {
-          const info = await SDPIComponents.streamDeckClient.getConnectionInfo();
-          const m = JSON.stringify(info).match(/com\.awot\.element-iv\.([a-z-]+)/);
-          return m ? m[1] : null;
-        } catch {
-          return null;
         }
-      }
-
-      const bgSelect = document.querySelector('sdpi-select[setting="background"]');
-      function showLook() {
-        const v = bgSelect.value || "tile";
-        document.getElementById("look-app").hidden = v !== "app";
-        document.getElementById("look-color").hidden = v !== "color";
-        document.getElementById("look-image").hidden = v !== "image";
-        document.getElementById("look-own").hidden = v !== "own";
-      }
-
-      detectKind().then((kind) => showFor(kind ?? "unknown"));
-      setInterval(showLook, 250);
+      });
     </script>
   </body>
 </html>

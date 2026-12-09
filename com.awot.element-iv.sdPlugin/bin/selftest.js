@@ -7,9 +7,8 @@
 import { buildPatch, currentValue, deepEqual, outputModeOf, stripToCurrents } from "./settings.js";
 
 /**
- * JDS Labs' doc shows `update`/`audition` with plain values but does not say whether
- * a patch may contain just one leaf, nor whether `audition` works outside EQ bands.
- * Runs once (results cached in capabilities.json); every change is reverted.
+ * Tries on the device itself how settings have to be written, and puts everything back.
+ * Resolves with { testedAt, firmware, steps, caps, configuration }; the plugin keeps what it needs of that.
  */
 export async function runSelfTest(device, { log = console, muteOffset = -127.5 } = {}) {
   const MUTE_OFFSET_DB = muteOffset;

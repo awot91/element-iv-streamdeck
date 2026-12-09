@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 
 process.env.ELEMENT_IV_NO_CONNECT = "1";
-const { device, state, applyGlobalSettings, getConfig } = await import("../com.awot.element-iv.sdPlugin/bin/plugin.js");
+const { amp, device, uac, applyGlobalSettings } = await import("../com.awot.element-iv.sdPlugin/bin/plugin.js");
 
 let uacMode = "Auto";
 let elements = ["Auto", "UAC2", "Set UAC1"];
@@ -29,7 +29,7 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 
 // Off by default: a Describe showing Auto changes nothing.
 applyGlobalSettings({});
-await getConfig(true);
+await amp.readConfig();
 await settle();
 assert.equal(writes.length, 0);
 assert.equal(uacMode, "Auto");
@@ -43,8 +43,8 @@ assert.equal(uacMode, "UAC2");
 process.stdout.write(`${"ok  option on: Auto → UAC2 via Update"}\n`);
 
 // Already UAC2: nothing more is written, however often Describe runs.
-await getConfig(true);
-await getConfig(true);
+await amp.readConfig();
+await amp.readConfig();
 await settle();
 assert.equal(writes.length, 1);
 process.stdout.write(`${"ok  already UAC2: no further writes"}\n`);
@@ -55,14 +55,14 @@ device.applySettings = async (configuration, method) => {
   return { Status: true }; // pretends to accept but keeps Auto
 };
 uacMode = "Auto";
-state.uacPinTried = undefined;
-await getConfig(true);
+uac.tried = undefined;
+await amp.readConfig();
 await settle();
-await getConfig(true);
+await amp.readConfig();
 await settle();
 assert.equal(writes.length, 2);
 connections++;
-await getConfig(true);
+await amp.readConfig();
 await settle();
 assert.equal(writes.length, 3);
 process.stdout.write(`${"ok  a device that keeps Auto is asked once per connection"}\n`);
@@ -70,8 +70,8 @@ process.stdout.write(`${"ok  a device that keeps Auto is asked once per connecti
 // Old firmware (no Auto option) is never touched.
 elements = ["UAC1", "UAC2"];
 uacMode = "UAC2";
-state.uacPinTried = undefined;
-await getConfig(true);
+uac.tried = undefined;
+await amp.readConfig();
 await settle();
 assert.equal(writes.length, 3);
 process.stdout.write(`${"ok  firmware without Auto: untouched"}\n`);

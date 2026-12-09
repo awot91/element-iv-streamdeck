@@ -126,6 +126,18 @@ export function over(dst, src) {
   return dst;
 }
 
+/** `src` in one colour: every pixel keeps its light and shade and its transparency. */
+export function tinted(src, [r, g, b]) {
+  const data = Buffer.from(src.data);
+  for (let i = 0; i < data.length; i += 4) {
+    const light = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255; // how bright the eye finds it
+    data[i] = Math.round(r * light);
+    data[i + 1] = Math.round(g * light);
+    data[i + 2] = Math.round(b * light);
+  }
+  return { width: src.width, height: src.height, data };
+}
+
 export function parseHexColor(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex ?? "").trim());
   if (!m) return null;

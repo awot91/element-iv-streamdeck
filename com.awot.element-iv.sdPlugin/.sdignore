@@ -1,0 +1,11 @@
+# Left out of the installer (same syntax as .gitignore).
+
+# The Stream Deck library's own documentation: 23 MB of pictures the plugin never opens.
+node_modules/@elgato/streamdeck/docs/
+
+# Written by the plugin while it runs.
+logs/
+state.json
+state.json.tmp
+capabilities.json
+last-response.json

@@ -14,6 +14,10 @@ its tile once more for the key-background options.
 The plugin's own icon (marketplace and category icon) is cut from a second sheet of the
 same layout, test/icons-source-plugin.jpg, when that file exists: only its last tile (the
 Element IV itself) is used, every key keeps its tile from the main sheet.
+
+The Mode keys have a sheet of their own, test/icons-source-modes.jpg: five symbols, a row of lit
+tiles and a row of dark ones. The only thing this script draws itself is the symbol a Mode key
+shows until the user picks one (four tiles), on one of that sheet's tiles with its drawing taken off.
 """
 import sys
 from pathlib import Path
@@ -46,14 +50,14 @@ TILES = [
 # (its outer and inner edge); tiles are rims about one tile size apart. All tiles in a row
 # share their top/bottom and all tiles in a column their left/right, so the boxes are
 # consistent across the sheet.
-def edge_fraction(block, axis):
+def edge_fraction(block, axis, sharp=6):
     """Per row (axis=0) or column (axis=1): the fraction of pixels sitting on a sharp edge.
     A rim gives a high fraction whatever its brightness; text and symbols give a low one."""
     if axis == 0:
         g = np.abs(block[2:] - block[:-2]) / 2
-        return np.concatenate([[0], (g > 6).mean(axis=1), [0]])
+        return np.concatenate([[0], (g > sharp).mean(axis=1), [0]])
     g = np.abs(block[:, 2:] - block[:, :-2]) / 2
-    return np.concatenate([[0], (g > 6).mean(axis=0), [0]])
+    return np.concatenate([[0], (g > sharp).mean(axis=0), [0]])
 
 
 def rims(profile, frac=0.4, gap=12):
@@ -70,9 +74,9 @@ def rims(profile, frac=0.4, gap=12):
     return [(g[0], g[-1]) for g in groups]
 
 
-def tile_spans(profile, count=None):
+def tile_spans(profile, count=None, frac=0.4):
     """Outer extents (lo, hi) of the tiles along one axis."""
-    r = rims(profile)
+    r = rims(profile, frac)
     gaps = [b[0] - a[0] for a, b in zip(r, r[1:])]
     big = [g for g in gaps if g > len(profile) * 0.08]
     size = int(np.median(big))
@@ -160,25 +164,20 @@ def glyph_alpha(kind, region, fill):
 
 
 # ---- Smaller drawings ------------------------------------------------------------
-# On every key tile the drawing alone is made smaller (72 %) and lifted a little, the
-# tile around it untouched, so the key's label sits under the drawing instead of on it
-# (and, on the keys without a label, the drawing is centred).
+# On every key with a label the drawing alone is made smaller (72 %) and lifted a little,
+# the tile around it untouched, so the label sits under the drawing instead of on it.
 # The drawing (with its interiors and its glow) is lifted off as a patch, the tile is
 # filled in behind it from its own surrounding fill, and the patch goes back scaled with
-# its centre at the given height. The Volume tile and the plugin's own icon carry no label
-# and are left as they are.
+# its centre at the given height. Tiles without a label are left exactly as drawn on the
+# sheet, full size: the keys named below, the Volume tile and the plugin's own icon.
 DRAWING_SCALE = 0.72
 DRAWING_CENTRE_Y = 0.44
-SMALLER_DRAWING = {name: (DRAWING_SCALE, DRAWING_CENTRE_Y) for names in CLASS.values() for name in names}
-# Keys that carry no label (the picture alone says what is live): the LED drawing sits in
-# the middle of the tile instead, and the Output and Input tiles are left exactly as drawn
-# on the sheet (full-size picture, already centred).
-SMALLER_DRAWING.update({"led-on": (DRAWING_SCALE, 0.5), "led-off": (DRAWING_SCALE, 0.5)})
-for name in ("headphones", "speakers", "usb", "optical"):
-    del SMALLER_DRAWING[name]
+NO_LABEL = {"headphones", "speakers", "usb", "optical", "unmuted", "muted", "led-on", "led-off"}
+SMALLER_DRAWING = [name for names in CLASS.values() for name in names if name not in NO_LABEL]
 
 
-def shrink_drawing(box, kind, factor, centre_y):
+def lift_drawing(box, kind):
+    """Takes the drawing off a tile: (the tile filled in behind it, the drawing as RGBA, its centre)."""
     from scipy.ndimage import binary_fill_holes, gaussian_filter
     x0, y0, x1, y1 = box
     region = A[y0:y1, x0:x1].copy()
@@ -221,7 +220,13 @@ def shrink_drawing(box, kind, factor, centre_y):
     rgb = np.where(core[..., None] | (alpha[..., None] >= 0.98), region, np.clip(fill + (region - fill) / a_safe, 0, 255))
     patch = Image.fromarray(np.dstack([rgb, patch_alpha * 255]).round().astype(np.uint8), "RGBA")
     ys, xs = np.nonzero(core)
-    bx, by = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+    return cleaned, patch, ((xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2)
+
+
+def shrink_drawing(box, kind, factor, centre_y):
+    x0, y0, x1, y1 = box
+    cleaned, patch, (bx, by) = lift_drawing(box, kind)
+    h, w = cleaned.shape[:2]
     small = patch.resize((int(round(w * factor)), int(round(h * factor))), Image.LANCZOS)
     canvas = Image.fromarray(np.dstack([cleaned, np.full((h, w), 255.0)]).round().astype(np.uint8), "RGBA")
     canvas.alpha_composite(small, (int(round(w / 2 - bx * factor)), int(round(h * centre_y - by * factor))))
@@ -286,7 +291,8 @@ def cut_tile(box):
                 for c in range(3):
                     sub[y, sm[y], c] = np.interp(np.nonzero(sm[y])[0], xi, sub[y, xi, c])
         for _ in range(300):
-            nb = (np.roll(sub, 1, 0) + np.roll(sub, -1, 0) + np.roll(sub, 1, 1) + np.roll(sub, -1, 1)) / 4
+            around = np.pad(sub, ((1, 1), (1, 1), (0, 0)), mode="edge")
+            nb = (around[:-2, 1:-1] + around[2:, 1:-1] + around[1:-1, :-2] + around[1:-1, 2:]) / 4
             sub[sm] = nb[sm]
         region[y0_:y1_, x0_:x1_] = sub
     diff = np.abs(region - BG).max(axis=2)
@@ -300,12 +306,10 @@ def cut_tile(box):
 
 
 def tile_only(box):
-    """The tile cut exactly at its edge, square, corners transparent (for the small list icons)."""
+    """The tile cut exactly at its edge on all four sides, centred on a square (for the small list icons)."""
     x0, y0, x1, y1 = box
-    side = max(x1 - x0, y1 - y0)
-    region = A[y0:y0 + side, x0:x0 + side]
-    alpha = rounded_mask((side, side), (0, 0, side, side), CORNER)
-    return Image.fromarray(np.dstack([region, alpha * 255]).round().astype(np.uint8), "RGBA")
+    w, h = x1 - x0, y1 - y0
+    return square(np.dstack([A[y0:y1, x0:x1], rounded_mask((w, h), (0, 0, w, h), CORNER) * 255]).round().astype(np.uint8))
 
 
 KEYS = {
@@ -331,8 +335,8 @@ KEYS = {
     "actions/set-volume/key": "set-volume",
     "actions/send-json/key": "send-json",
 }
-for name, (factor, centre_y) in SMALLER_DRAWING.items():
-    shrink_drawing(BOXES[name], {k: v for v, ks in CLASS.items() for k in ks}[name], factor, centre_y)
+for name in SMALLER_DRAWING:
+    shrink_drawing(BOXES[name], {k: v for v, ks in CLASS.items() for k in ks}[name], DRAWING_SCALE, DRAWING_CENTRE_Y)
 
 tiles = {name: cut_tile(box) for name, box in BOXES.items()}
 for rel, name in KEYS.items():
@@ -361,10 +365,7 @@ def plugin_tile_from(path):
         left, right = cols[-1]
         box = (left, top, right, bottom)
         print(f"plugin icon from {path.name}: tile {box} {right - left}x{bottom - top}")
-        # the tile alone, cut exactly at its edge on all four sides (the label under it is
-        # closer than on the main sheet), centred on a square
-        alone = np.dstack([A[top:bottom, left:right], rounded_mask((right - left, bottom - top), (0, 0, right - left, bottom - top), CORNER) * 255])
-        return cut_tile(box), square(alone.round().astype(np.uint8))
+        return cut_tile(box), tile_only(box)
     finally:
         A, LUM, BG = saved
 
@@ -413,5 +414,99 @@ kind_of = {name: kind for kind, names in CLASS.items() for name in names}
 for rel, name in KEYS.items():
     if name in kind_of and not rel.startswith("actions/volume/"):
         cut_glyph_only(BOXES[name], kind_of[name]).resize((144, 144), Image.LANCZOS).save(out / (rel + "-glyph@2x.png"))
+
+
+# ---- The Mode keys ----------------------------------------------------------------
+MODES = ["game", "music", "pc", "movies", "night"]
+MODE_STATES = {"active": "amber", "inactive": "dark"}  # the sheet's two rows, and the class of their tiles
+
+
+def mode_boxes(img):
+    """The tiles on the Mode sheet. The captions, and the black keys the tiles sit on, have edges
+    as well, so only strong lines along most of a row or column count as rims here."""
+    lum = np.asarray(img).astype(float).mean(axis=2)
+    rows = tile_spans(edge_fraction(lum, 0, 15), frac=0.7)
+    assert len(rows) == len(MODE_STATES), f"modes: found {len(rows)} tile rows, expected {len(MODE_STATES)}: {rows}"
+    boxes = {}
+    for state, (top, bottom) in zip(MODE_STATES, rows):
+        cols = tile_spans(edge_fraction(lum[top + 60:bottom - 60], 1, 15), frac=0.7)
+        assert len(cols) == len(MODES), f"modes, {state}: found {len(cols)} tiles, expected {len(MODES)}: {cols}"
+        boxes.update({(symbol, state): (left, top, right, bottom) for symbol, (left, right) in zip(MODES, cols)})
+    return boxes
+
+
+# From here on this sheet takes the main sheet's place, scaled so that its tiles have the size
+# that all the numbers above were chosen for.
+sheet = Image.open(Path(__file__).with_name("icons-source-modes.jpg")).convert("RGB")
+scale = TILE / np.median([x1 - x0 for x0, _, x1, _ in mode_boxes(sheet).values()])
+sheet = sheet.resize((round(sheet.width * scale), round(sheet.height * scale)), Image.LANCZOS)
+A = np.asarray(sheet).astype(float)
+LUM, BG = A.mean(axis=2), np.zeros(3)  # around a tile is the black of the key
+MODE_BOXES = mode_boxes(sheet)
+
+
+# A Mode key's title is the user's, and optional. Without one the drawing is as drawn; with
+# one it makes room like on every key with a label; and for a title of two lines it is
+# smaller and higher still (58 %, its centre at 29 % of the tile's height).
+MODE_TITLES = {"": None, "-titled": (DRAWING_SCALE, DRAWING_CENTRE_Y), "-titled2": (0.58, 0.29)}
+
+
+def save_mode(symbol, state, box):
+    """A Mode key for each length of title; of each the finished key and the symbol alone."""
+    (out / "actions/mode" / symbol).mkdir(parents=True, exist_ok=True)
+    x0, y0, x1, y1 = box
+    as_drawn = A[y0:y1, x0:x1].copy()
+    for suffix, room in MODE_TITLES.items():
+        A[y0:y1, x0:x1] = as_drawn  # each one from the drawing itself, not from a smaller one
+        if room:
+            shrink_drawing(box, MODE_STATES[state], *room)
+        for part, img in (("", cut_tile(box)), ("-glyph", cut_glyph_only(box, MODE_STATES[state]))):
+            img.resize((144, 144), Image.LANCZOS).save(out / f"actions/mode/{symbol}/{state}{suffix}{part}@2x.png")
+
+
+def blank_tile(box, kind):
+    """The tile without its drawing. The fill is smooth by nature, so a wide blur inside the rim
+    takes out what is left of it."""
+    from scipy.ndimage import gaussian_filter
+    cleaned = lift_drawing(box, kind)[0]
+    h, w = cleaned.shape[:2]
+    inset = TILE * 0.13
+    inside = gaussian_filter(rounded_mask((w, h), (inset, inset, w - inset, h - inset), CORNER * 0.6), 6)[..., None]
+    return np.clip(cleaned * (1 - inside) + gaussian_filter(cleaned, (16, 16, 0)) * inside, 0, 255)
+
+
+def four_tiles(blank, lit):
+    """The general symbol, one tile filled and three in outline, drawn on an empty tile in the
+    manner of the others: in their colours, with a soft shadow, and a glow when lit."""
+    h, w = blank.shape[:2]
+    k, size = 6, 0.5 * w
+    big = Image.new("L", (w * k, h * k), 0)
+    for i, (x, y) in enumerate(((0, 0), (0.56, 0), (0, 0.56), (0.56, 0.56))):
+        left, top = (w - size) / 2 + x * size, (h - size) / 2 + y * size
+        shape = {"outline": 255, "width": round(0.085 * size * k)} if i else {"fill": 255}
+        ImageDraw.Draw(big).rounded_rectangle([v * k for v in (left, top, left + 0.44 * size, top + 0.44 * size)], radius=0.11 * size * k, **shape)
+    mask = big.resize((w, h), Image.LANCZOS)
+    soft = lambda r: np.asarray(mask.filter(ImageFilter.GaussianBlur(r))).astype(float)[..., None] / 255
+    img = blank * (1 - np.roll(soft(5), 5, axis=0) * (0.35 if lit else 0.3))
+    if lit:
+        img = img + (np.array([255, 226, 160]) - img) * soft(11) * 0.5
+    top, bottom = (np.array([255.0, 255, 250]), np.array([255.0, 240, 220])) if lit else (np.array([226.0, 230, 238]), np.array([158.0, 160, 173]))
+    y = np.clip((np.linspace(0, 1, h)[:, None, None] - 0.25) / 0.5, 0, 1)
+    m = np.asarray(mask).astype(float)[..., None] / 255
+    return img * (1 - m) + (top + (bottom - top) * y) * m
+
+
+for state, kind in MODE_STATES.items():
+    empty = blank_tile(MODE_BOXES["music", state], kind)
+    for symbol in MODES:
+        save_mode(symbol, state, MODE_BOXES[symbol, state])
+    x0, y0, x1, y1 = box = MODE_BOXES["music", state]  # free now
+    # The empty tile is the one the manifest names: it is on the key until the plugin has sent the symbol.
+    A[y0:y1, x0:x1] = empty
+    save(cut_tile(box), f"actions/mode/{state}", 72)
+    A[y0:y1, x0:x1] = four_tiles(empty, state == "active")
+    if state == "active":
+        save(tile_only(box), "actions/mode/icon", 20)
+    save_mode("tiles", state, box)
 
 print("wrote", len(list(out.rglob("*.png"))), "files under", out)
