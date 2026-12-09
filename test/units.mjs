@@ -61,8 +61,36 @@ const quiet = { debug() {}, info() {}, warn() {}, error() {} };
   assert.equal(await readFile(file, "utf8"), before + " ", "an unchanged value is not written again");
   await writeFile(file, '{"x":');
   assert.equal((await new Store(file).load()).get("x", "none"), "none", "a damaged file counts as empty");
+
+  // The same facts are also kept in the Stream Deck app's settings; of the two copies the one changed more often wins.
+  const fresh = (name) => new Store(path.join(dir, name)).load(); // as after an update: the plugin's folder is new
+  const c = await fresh("c.json");
+  assert.equal(c.meet(undefined), "same", "nothing here, nothing there");
+  assert.equal(c.meet({ rev: 3, x: 5, y: { Headphone: -12 } }), "theirs");
+  assert.deepEqual([c.get("x"), c.get("y")], [5, { Headphone: -12 }]);
+  await c.written();
+  assert.equal((await fresh("c.json")).get("x"), 5, "and it is in the file from then on");
+  assert.equal(c.meet({ rev: 3, x: 5, y: { Headphone: -12 } }), "same");
+  const told = [];
+  c.onChange = () => told.push(c.snapshot);
+  await c.set("x", 6);
+  await c.set("x", 6);
+  assert.deepEqual(told, [{ rev: 4, x: 6, y: { Headphone: -12 } }], "a change is passed on, once");
+  assert.equal(c.meet({ rev: 3, x: 5 }), "ours", "a settings panel wrote back what it had seen earlier");
+  assert.equal(c.get("x"), 6);
+  for (const nonsense of [undefined, null, "text", 7, [], { x: 9 }, { rev: "9", x: 9 }]) assert.equal(c.meet(nonsense), "ours", JSON.stringify(nonsense));
+  assert.equal(c.get("x"), 6);
+  const copy = c.snapshot;
+  copy.y.Headphone = 0;
+  assert.equal(c.get("y").Headphone, -12, "a snapshot is a copy");
+
+  // A file from before 1.9 has no count; what it holds still goes to the app.
+  await writeFile(path.join(dir, "old.json"), '{"ledOnMode":"WITH SCREEN"}');
+  const old = await fresh("old.json");
+  assert.equal(old.meet(undefined), "ours");
+  assert.deepEqual(old.snapshot, { rev: 1, ledOnMode: "WITH SCREEN" });
   await rm(dir, { recursive: true });
-  console.log("ok  store: survives a restart, skips needless writes, shrugs off a damaged file");
+  console.log("ok  store: survives a restart, skips needless writes, shrugs off a damaged file; of its two copies the newer one wins");
 }
 
 // ---- recorder.js -------------------------------------------------------------------

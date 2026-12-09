@@ -41,7 +41,6 @@ ROWS = [  # image, label on the key, caption, what it shows
     [
         ("mode/game/active", "", "Mode", "Game Mode"),
         ("mode/game/inactive", "", "Mode", "not in use"),
-        ("mode/game/active-titled", "Game", "Mode", "with a title"),
         ("mode/music/active", "", "Mode", "Music"),
         ("mode/pc/active", "", "Mode", "PC"),
         ("mode/movies/active", "", "Mode", "Movies"),
@@ -49,6 +48,8 @@ ROWS = [  # image, label on the key, caption, what it shows
         ("mode/tiles/active", "", "Mode", "Tiles"),
     ],
     [
+        ("mode/game/active-titled", "Game", "Mode", "with a title"),
+        ("mode/movies/active-titled2", "Movie\nnight", "Mode", "a longer title"),
         ("profile/inactive", "Flat", "EQ Profile", "not active"),
         ("profile/active", "Flat", "EQ Profile", "active"),
         ("set-volume/key", "-45 dB", "Set Volume", "shows its level"),
@@ -106,8 +107,8 @@ def main():
         d.rounded_rectangle((x, y, x + TILE - 1, y + TILE - 1), radius=18, fill=(0, 0, 0))
         tile = Image.open(PLUGIN / f"imgs/actions/{image}@2x.png").convert("RGBA")
         sheet.paste(tile, (x, y), tile)
-        if label:
-            d.text((x + TILE / 2, y + 106), label, font=bold(19), fill="white", stroke_width=2, stroke_fill="black", anchor="mm")
+        for up, line in enumerate(reversed(label.split("\n") if label else [])):  # the last line sits where a single one does
+            d.text((x + TILE / 2, y + 106 - up * 23), line, font=bold(19), fill="white", stroke_width=2, stroke_fill="black", anchor="mm")
         d.text((x + TILE / 2, y + 156), name, font=bold(13), fill=(205, 205, 210), anchor="mm")
         d.text((x + TILE / 2, y + 174), what, font=plain(13), fill=(150, 150, 156), anchor="mm")
     sheet.save(ROOT / "docs/keys.png", optimize=True)

@@ -60,11 +60,21 @@ Two bugs in version 1.6 are worth knowing, because neither shows in normal use:
 
 Logging every byte made problems explainable and cost megabytes an hour (8 against the simulated amp, whose answers are shorter than the real one's). The protocol layer now writes into a ring of the last 40 messages, and a failure writes that ring to the log in front of the error: the detail is there exactly when it is needed.
 
+### 7. What has to outlive an update is kept twice
+
+The plugin learns a few things it cannot simply ask for again: how this firmware wants settings written (a self-test that mutes the sound for half a second), which LED mode to come back to, and the output offset an output had before it was muted. The last one matters most. Without it, unmuting can only guess 0 dB, which may be louder than the user ever had it.
+
+Up to 1.8 these were files in the plugin folder, and installing an update replaces that folder. So they now also go into the Stream Deck app's settings for the plugin, which survive an update. Why not only there? Because the two places fail in different ways. `set()` on the file resolves when the fact is on disk, so the offset is safe *before* the amp is muted. A message to the app has merely been sent; when the app writes it down is the app's business.
+
+Two copies need a rule for which one counts. Each carries a count of the changes made to it, and the higher count wins: a new plugin folder starts at zero and takes over the app's copy, and a file left by an older version is one change ahead of nothing and is sent to the app.
+
+The app's settings are also one object shared with the settings panels, and a panel writes back all of it as it last saw it, the plugin's entry included. The plugin is the only one that ever changes that entry. So when it is handed a count lower than its own, it writes its copy again. It is the version number of optimistic locking, with the roles simpler than usual: nobody is refused, the owner repairs.
+
 ## How it is tested
 
 There is no amp in a test run, so the tests build one. `test/rig/` starts the **real plugin process** with the real Stream Deck SDK and puts it between a mock of the Stream Deck app (a WebSocket server that plays events and records what the plugin draws) and a simulated Element IV that frames, buffers and answers like the firmware. Only the operating system's serial driver is replaced; the stream class above it is the original, because that is where the "callback that never comes" lives.
 
-- **`e2e.mjs`**: some fifty checks, one situation each, down to "the headphones were at −45 dB *at the moment* the output was switched".
+- **`e2e.mjs`**: some seventy checks, one situation each, down to "the headphones were at −45 dB *at the moment* the output was switched".
 - **`soak.mjs`**: random use and random trouble. After every command it checks the rules that may never be broken (no step above the ceiling, headphones never go live above −40 dB), and after every round that the deck shows what the amp has. To see whether it can fail at all, it was run against deliberately broken copies of the plugin.
 
 What this cannot show is how the real amp and Windows behave in places the simulation has wrong. For that reason the byte sequences that are known to work with the real device, including how the port is opened, were left exactly as they were.
@@ -82,5 +92,7 @@ What this cannot show is how the real amp and Windows behave in places the simul
 **Why does the code of the Mode key say "scene"?** That was its name until 1.7.2. The Stream Deck app stores every key under its action's id, together with its settings, so those names are data on somebody's computer, like the columns of a database. What the user reads can be renamed at any time; what is stored can only be migrated or left alone, and here there was nothing to gain from migrating it.
 
 **Why does the Mode key have a title field of its own when the app has one?** The size of the symbol depends on whether there is a title, so the plugin has to know that whenever it draws the key. The app's own title is not among the things it is told when a key appears, only when the user changes it, and it overrules the plugin's placement. As a setting it comes with the key, every time.
+
+**Why does a Mode key go through the Loudness key's code instead of writing the setting itself?** So that one place knows how a setting is changed: which state means what, what has to be remembered first (the LED mode), which command spares the flash. That place is `SettingKey.apply()`. A key press wraps it in an operation of its own (`run()`); a Mode key calls it inside the operation it already has. It could not call `run()`: an operation queued from inside another one waits for the queue it is standing in.
 
 **What would break first if the amp had ten times as many settings?** The full `Describe` after every change. The next step would be reading back only the branch that was written, if the firmware offers that.

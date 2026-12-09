@@ -445,13 +445,21 @@ LUM, BG = A.mean(axis=2), np.zeros(3)  # around a tile is the black of the key
 MODE_BOXES = mode_boxes(sheet)
 
 
+# A Mode key's title is the user's, and optional. Without one the drawing is as drawn; with
+# one it makes room like on every key with a label; and for a title of two lines it is
+# smaller and higher still (58 %, its centre at 29 % of the tile's height).
+MODE_TITLES = {"": None, "-titled": (DRAWING_SCALE, DRAWING_CENTRE_Y), "-titled2": (0.58, 0.29)}
+
+
 def save_mode(symbol, state, box):
-    """A Mode key as drawn, and with the drawing smaller and lifted to make room for a title;
-    of both the finished key and the symbol alone."""
+    """A Mode key for each length of title; of each the finished key and the symbol alone."""
     (out / "actions/mode" / symbol).mkdir(parents=True, exist_ok=True)
-    for suffix in ("", "-titled"):
-        if suffix:
-            shrink_drawing(box, MODE_STATES[state], DRAWING_SCALE, DRAWING_CENTRE_Y)
+    x0, y0, x1, y1 = box
+    as_drawn = A[y0:y1, x0:x1].copy()
+    for suffix, room in MODE_TITLES.items():
+        A[y0:y1, x0:x1] = as_drawn  # each one from the drawing itself, not from a smaller one
+        if room:
+            shrink_drawing(box, MODE_STATES[state], *room)
         for part, img in (("", cut_tile(box)), ("-glyph", cut_glyph_only(box, MODE_STATES[state]))):
             img.resize((144, 144), Image.LANCZOS).save(out / f"actions/mode/{symbol}/{state}{suffix}{part}@2x.png")
 

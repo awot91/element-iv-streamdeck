@@ -51,9 +51,8 @@ const UUID = {
 const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const inPlugin = (file) => path.join(PLUGIN_DIR, file);
 const LAST_RESPONSE_FILE = inPlugin("last-response.json");
-const CAPABILITIES_FILE = inPlugin("capabilities.json");
 // Bump when the protocol layer changes in a way that could change the self-test's answers;
-// a cached capabilities.json from an older schema is re-tested instead of trusted.
+// a result remembered from an older schema is tested again instead of trusted.
 const CAPABILITIES_SCHEMA = 2;
 
 const log = streamDeck.logger;
@@ -626,26 +625,45 @@ class SettingKey extends DeckKey {
   async run({ desired, settings = {}, output } = {}) {
     const claim = amp.claim();
     try {
-      const guessPath = resolvePath(this.spec.path, output ?? amp.shownOutput);
-      const last = amp.shown(guessPath);
-      if (last !== undefined && !amp.error) claim.show(guessPath, this.target(last, desired, output ?? amp.shownOutput));
+      this.expect(claim, desired, output);
       await amp.operate(async () => {
         const cfg = await amp.readConfig(FRESH_MS);
-        const mode = output ?? amp.activeOutput;
-        const p = resolvePath(this.spec.path, mode);
-        const cur = currentValue(cfg, p);
-        if (cur === undefined) throw new Error(`setting ${p.join(" → ")} not found in Describe`);
-        const next = this.target(cur, desired, mode);
-        claim.show(p, next);
-        if (String(next) === String(cur)) return; // a Multi Action step that is already true
-        await this.beforeApply(cur, next, { settings, mode });
-        log.info(`${this.spec.name}: ${p.join(" → ")} ${JSON.stringify(cur)} → ${JSON.stringify(next)}`);
-        await writeSetting(cfg, p, next, { temporary: this.spec.temporary });
-        await amp.readConfig();
+        if (await this.apply(cfg, { desired, settings, mode: output ?? amp.activeOutput, claim })) await amp.readConfig();
       });
     } finally {
       claim.release();
     }
+  }
+
+  /** Shows on `claim` what a change to `desired` will most likely lead to, going by the last reading. */
+  expect(claim, desired, output) {
+    const mode = output ?? amp.shownOutput;
+    const p = resolvePath(this.spec.path, mode);
+    const last = amp.shown(p);
+    if (last !== undefined && !amp.error) claim.show(p, this.target(last, desired, mode));
+  }
+
+  /** Where the setting is for output `mode` in this configuration; throws when the firmware has no such setting. */
+  locate(cfg, mode) {
+    const p = resolvePath(this.spec.path, mode);
+    const cur = currentValue(cfg, p);
+    if (cur === undefined) throw new Error(`setting ${p.join(" → ")} not found in Describe`);
+    return { p, cur };
+  }
+
+  /**
+   * The change itself, for use inside an operation (run() is one; a Mode key's is another).
+   * `cfg` has to be a reading taken in that operation. Resolves with whether anything was written.
+   */
+  async apply(cfg, { desired, settings = {}, mode, claim }) {
+    const { p, cur } = this.locate(cfg, mode);
+    const next = this.target(cur, desired, mode);
+    claim.show(p, next);
+    if (String(next) === String(cur)) return false; // already so (a Multi Action step, a Mode key)
+    await this.beforeApply(cur, next, { settings, mode });
+    log.info(`${this.spec.name}: ${p.join(" → ")} ${JSON.stringify(cur)} → ${JSON.stringify(next)}`);
+    await writeSetting(cfg, p, next, { temporary: this.spec.temporary });
+    return true;
   }
 }
 
@@ -716,6 +734,33 @@ const muteKey = new MuteKey({
   label: "", // the red tile with the struck-out speaker says it
 });
 
+const loudnessKey = new SettingKey({
+  uuid: UUID.loudness,
+  name: "Loudness",
+  glyphs: ["imgs/actions/loudness/off-glyph@2x.png", "imgs/actions/loudness/on-glyph@2x.png"],
+  path: ["DSP", ACTIVE, "Loudness", "Enabled"],
+  values: ["OFF", "ON"],
+  label: "Loudness", // no "on" or "off": the amber tile says it
+});
+
+const crossfeedKey = new SettingKey({
+  uuid: UUID.crossfeed,
+  name: "Crossfeed",
+  glyphs: ["imgs/actions/crossfeed/off-glyph@2x.png", "imgs/actions/crossfeed/on-glyph@2x.png"],
+  path: ["DSP", ACTIVE, "Crossfeed", "Enabled"],
+  values: ["OFF", "ON"],
+  label: "Crossfeed",
+});
+
+const ledKey = new LedKey({
+  uuid: UUID.led,
+  name: "LED",
+  glyphs: ["imgs/actions/led/on-glyph@2x.png", "imgs/actions/led/off-glyph@2x.png"],
+  path: ["UI", "LED Mode"],
+  values: ["ON", "OFF"],
+  label: "", // the lit tile says whether it is on
+});
+
 const settingKeys = [
   outputKey,
   new SettingKey({
@@ -727,22 +772,8 @@ const settingKeys = [
     label: "", // the picture says which input is live
   }),
   muteKey,
-  new SettingKey({
-    uuid: UUID.loudness,
-    name: "Loudness",
-    glyphs: ["imgs/actions/loudness/off-glyph@2x.png", "imgs/actions/loudness/on-glyph@2x.png"],
-    path: ["DSP", ACTIVE, "Loudness", "Enabled"],
-    values: ["OFF", "ON"],
-    label: "Loudness", // no "on" or "off": the amber tile says it
-  }),
-  new SettingKey({
-    uuid: UUID.crossfeed,
-    name: "Crossfeed",
-    glyphs: ["imgs/actions/crossfeed/off-glyph@2x.png", "imgs/actions/crossfeed/on-glyph@2x.png"],
-    path: ["DSP", ACTIVE, "Crossfeed", "Enabled"],
-    values: ["OFF", "ON"],
-    label: "Crossfeed",
-  }),
+  loudnessKey,
+  crossfeedKey,
   new SettingKey({
     uuid: UUID.dacFilter,
     name: "DAC filter",
@@ -751,14 +782,7 @@ const settingKeys = [
     values: ["FAST ROLLOFF", "SLOW ROLLOFF", "MIN PHASE"], // one impulse-response picture per filter
     label: (v) => ({ "FAST ROLLOFF": "Fast", "SLOW ROLLOFF": "Slow", "MIN PHASE": "Min phase" })[v] ?? "Filter",
   }),
-  new LedKey({
-    uuid: UUID.led,
-    name: "LED",
-    glyphs: ["imgs/actions/led/on-glyph@2x.png", "imgs/actions/led/off-glyph@2x.png"],
-    path: ["UI", "LED Mode"],
-    values: ["ON", "OFF"],
-    label: "", // the lit tile says whether it is on
-  }),
+  ledKey,
 ];
 
 // ---- EQ profiles -------------------------------------------------------------
@@ -809,15 +833,24 @@ class ProfileKey extends DeckKey {
 
 const MODE_SYMBOLS = ["tiles", "game", "music", "pc", "movies", "night"]; // folders in imgs/actions/mode; the first until the user picks one
 
+// What a mode can switch on or off besides: the setting of that name in the panel, the key
+// that knows how, and which of the key's states is which (as picked for a Multi Action step).
+const MODE_SWITCHES = [
+  ["loudness", loudnessKey, { ON: 1, OFF: 0 }],
+  ["crossfeed", crossfeedKey, { ON: 1, OFF: 0 }],
+  ["led", ledKey, { ON: 0, OFF: 1 }],
+];
+
 /**
  * Input, output, EQ profile and volume in one press, e.g. "Game" = optical + headphones at
- * -45 dB. Parts left open stay as they are. Lit while every part it sets (the level aside,
- * which is the dial's business) is what the amp has.
+ * -45 dB; and loudness, crossfeed and the LED on or off, e.g. "Night". Parts left open stay
+ * as they are. Lit while every part it sets (the level aside, which is the dial's business)
+ * is what the amp has.
  *
  * The user picks a symbol for each key. It fills the key; if the user gives the key a title as
- * well, it is smaller and the title goes under it. The title is a setting of ours, not the
- * app's own title field: that one overrules setTitle, sits on the tile's lower rim, and the
- * plugin hears of it only when it is changed.
+ * well, it is smaller and the title goes under it, and smaller still for a title of two lines.
+ * The title is a setting of ours, not the app's own title field: that one overrules setTitle,
+ * sits on the tile's lower rim, and the plugin hears of it only when it is changed.
  *
  * (Its settings are still called scene…, for the same reason as its id.)
  */
@@ -826,11 +859,13 @@ class ModeKey extends DeckKey {
     super(UUID.mode);
   }
 
-  static title = (settings) => String(settings.title ?? "").trim();
+  /** The title as it goes on the key: ten letters to a line. */
+  static title = (settings) => wrapTitle(String(settings.title ?? "").trim(), 10);
 
   images(settings) {
     const symbol = MODE_SYMBOLS.includes(settings.symbol) ? settings.symbol : MODE_SYMBOLS[0];
-    const size = ModeKey.title(settings) ? "-titled" : "";
+    const lines = ModeKey.title(settings).split("\n").filter(Boolean).length;
+    const size = ["", "-titled"][lines] ?? "-titled2"; // the drawing as large as the title lets it be (imgs/actions/mode)
     return ["inactive", "active"].map((state) => {
       const file = `imgs/actions/mode/${symbol}/${state}${size}`;
       return { glyph: inPlugin(`${file}-glyph@2x.png`), tile: inPlugin(`${file}@2x.png`) };
@@ -846,10 +881,11 @@ class ModeKey extends DeckKey {
       profileId: profileId === "" || profileId === "keep" ? null : profileId,
       target: level === "" ? null : parseTarget(level),
       badLevel: level !== "" && parseTarget(level) === null,
+      switches: MODE_SWITCHES.filter(([name, , states]) => Object.hasOwn(states, settings[name])).map(([name, key, states]) => ({ key, desired: states[settings[name]] })),
     };
   }
 
-  static isEmpty = ({ input, output, profileId, target }) => !input && !output && profileId === null && target === null;
+  static isEmpty = ({ input, output, profileId, target, switches }) => !input && !output && profileId === null && target === null && switches.length === 0;
 
   /** Modes need the profile list when one of them sets a profile. */
   get usesProfiles() {
@@ -857,16 +893,19 @@ class ModeKey extends DeckKey {
   }
 
   paint(action, settings) {
-    const { input, output, profileId } = ModeKey.parts(settings);
-    const profile = profileId === null ? null : findProfile(profileId);
+    const { input, output, profileId, switches } = ModeKey.parts(settings);
     // Whether each part it sets is so; a mode that only sets a level has none and stays dark.
-    const parts = [
-      input !== null && amp.shown(["General", "Input Mode"]) === input,
-      output !== null && amp.shown(["General", "Output Mode"]) === output,
-      profileId !== null && profile !== null && amp.profileActive(profile),
-    ].filter((_, i) => [input, output, profileId][i] !== null);
+    const parts = [];
+    if (input !== null) parts.push(amp.shown(["General", "Input Mode"]) === input);
+    if (output !== null) parts.push(amp.shown(["General", "Output Mode"]) === output);
+    if (profileId !== null) parts.push(Boolean(findProfile(profileId)) && amp.profileActive(findProfile(profileId)));
+    for (const { key, desired } of switches) {
+      // loudness and crossfeed are per output: the one the mode switches to, else the live one
+      const value = amp.shown(resolvePath(key.spec.path, output ?? amp.shownOutput));
+      parts.push(value !== undefined && key.stateFor(value) === desired);
+    }
     send(action.setState(parts.length > 0 && parts.every(Boolean) ? 1 : 0));
-    send(action.setTitle(lifted(wrapTitle(ModeKey.title(settings), 10))));
+    send(action.setTitle(lifted(ModeKey.title(settings))));
   }
 
   async onKeyDown(ev) {
@@ -876,26 +915,27 @@ class ModeKey extends DeckKey {
 
   async run(settings) {
     const parts = ModeKey.parts(settings);
-    const { input, output, profileId, target } = parts;
+    const { input, output, profileId, target, switches } = parts;
     if (parts.badLevel) throw new Error(`"${settings.sceneVolume}" is not a level between -127.5 and 0 dB`);
     if (ModeKey.isEmpty(parts)) throw new Error("nothing chosen for this key");
+    // What it will lead to shows at once, one claim per setting, until the amp has confirmed or refused it.
     const claims = [];
-    const expect = (p, value) => {
-      if (amp.error) return;
-      const claim = amp.claim();
-      claims.push(claim);
-      claim.show(p, value);
-    };
+    const newClaim = () => claims[claims.push(amp.claim()) - 1];
     try {
-      if (input) expect(["General", "Input Mode"], input);
-      if (output) expect(["General", "Output Mode"], output);
-      const known = profileId === null ? null : findProfile(profileId);
-      if (known) expect(amp.profilePath(known.Type), known.ID);
+      if (!amp.error) {
+        if (input) newClaim().show(["General", "Input Mode"], input);
+        if (output) newClaim().show(["General", "Output Mode"], output);
+        const known = profileId === null ? null : findProfile(profileId);
+        if (known) newClaim().show(amp.profilePath(known.Type), known.ID);
+      }
+      for (const part of switches) part.key.expect((part.claim = newClaim()), part.desired, output ?? undefined);
       await amp.operate(async () => {
         const cfg = await amp.readConfig(FRESH_MS);
         const from = amp.activeOutput;
         const to = output ?? from;
-        log.info(`Mode: input ${input ?? "as it is"}, output ${output ?? "as it is"}, profile ${profileId === null ? "as it is" : profileName(profileId) ?? profileId}, level ${target === null ? "as it is" : fmtVol(target)}`);
+        for (const { key } of switches) key.locate(cfg, to); // a firmware without one of them: stop before anything is switched
+        const also = switches.map(({ key, desired }) => `, ${key.spec.name} ${key.spec.values[desired]}`).join("");
+        log.info(`Mode: input ${input ?? "as it is"}, output ${output ?? "as it is"}, profile ${profileId === null ? "as it is" : profileName(profileId) ?? profileId}, level ${target === null ? "as it is" : fmtVol(target)}${also}`);
         // Quieter first, on the output we are going to, before it can be heard. Then the EQ:
         // the one step that can be refused (a profile deleted in Core), so it comes before
         // anything is switched. Output after that, and louder last.
@@ -903,6 +943,12 @@ class ModeKey extends DeckKey {
         if (profileId !== null) await device.activateProfile(profileId);
         if (input && currentValue(cfg, ["General", "Input Mode"]) !== input) await writeSetting(cfg, ["General", "Input Mode"], input);
         if (to !== from) await writeSetting(cfg, ["General", "Output Mode"], to);
+        if (switches.length > 0) {
+          // Each one as its own key does it, on the output that is live by now. An EQ profile can
+          // bring its own loudness and crossfeed along, so they are looked at again first.
+          const now = await amp.readConfig();
+          for (const part of switches) await part.key.apply(now, { desired: part.desired, mode: to, claim: part.claim });
+        }
         if (target !== null && amp.volume[to] !== target) await amp.moveVolume(to, target, LOW_GAIN_MAX_DB);
         if (profileId !== null) await amp.readProfiles();
         await amp.readConfig();
@@ -980,20 +1026,28 @@ class SendJsonKey extends DeckKey {
 let tested = null; // { firmware }
 let testing = false;
 
-async function loadCapabilities() {
+/** Takes over what the self-test of an earlier run found, if it still counts. */
+function recallCapabilities() {
+  const saved = store.get("capabilities");
+  if (!saved?.caps) return; // first run
+  const allFailed = Array.isArray(saved.steps) && saved.steps.length > 0 && saved.steps.every((s) => !s.ok);
+  if (saved.schema !== CAPABILITIES_SCHEMA || allFailed) {
+    log.info("capabilities: the remembered self-test is from an older plugin version or failed outright; testing again");
+    return;
+  }
+  caps = { ...caps, ...saved.caps };
+  tested = { firmware: saved.firmware ?? null };
+  log.info(`capabilities (remembered from ${saved.testedAt}): ${JSON.stringify(caps)}`);
+}
+
+/** Until 1.8 the self-test's result had a file of its own; one that is still there is taken over. */
+async function adoptCapabilitiesFile() {
+  if (store.get("capabilities")) return;
   try {
-    const saved = JSON.parse(await readFile(CAPABILITIES_FILE, "utf8"));
-    const allFailed = Array.isArray(saved?.steps) && saved.steps.length > 0 && saved.steps.every((s) => !s.ok);
-    if (!saved?.caps) return;
-    if (saved.schema !== CAPABILITIES_SCHEMA || allFailed) {
-      log.info("capabilities: cached self-test is from an older plugin version or failed outright; testing again");
-      return;
-    }
-    caps = { ...caps, ...saved.caps };
-    tested = { firmware: saved.firmware ?? null };
-    log.info(`capabilities (cached ${saved.testedAt}): ${JSON.stringify(caps)}`);
+    const { schema, firmware = null, testedAt, steps, caps: found } = JSON.parse(await readFile(inPlugin("capabilities.json"), "utf8"));
+    if (found) await store.set("capabilities", { testedAt, firmware, steps, caps: found, schema });
   } catch {
-    // no file: first run
+    // no such file, which is how it should be
   }
 }
 
@@ -1005,7 +1059,7 @@ async function selfTest() {
     caps = { ...caps, ...results.caps };
     tested = { firmware: results.firmware };
     log.info(`capabilities (self-test, firmware ${results.firmware ?? "unknown"}): ${JSON.stringify(caps)}`);
-    await writeFile(CAPABILITIES_FILE, JSON.stringify(results, null, 2));
+    await store.set("capabilities", results).catch((err) => log.warn(`state.json: ${err.message}`));
     amp.refreshSoon(0);
   } catch (err) {
     log.warn(`self-test could not finish (${err?.message ?? err}); using ${JSON.stringify(caps)}`);
@@ -1079,12 +1133,31 @@ streamDeck.ui.onSendToPlugin(async (ev) => {
 
 // ---- Global settings ---------------------------------------------------------
 
+// The app keeps one object of settings for the whole plugin. The settings panels write the
+// user's choices into it, and the plugin its own entries: what the framing probe found, and
+// `state`, its memory (see store.js). Whoever writes replaces all of it.
 let globalSettings = {};
+let globalsKnown = false; // so nothing is written before it has been read
+let connection = null; // the choices last put into effect, to tell them from a change of our own entries
+
+function saveGlobal(entries) {
+  if (!globalsKnown) return;
+  globalSettings = { ...globalSettings, ...entries };
+  send(streamDeck.settings.setGlobalSettings(globalSettings));
+}
+store.onChange = () => saveGlobal({ state: store.snapshot });
 
 function applyGlobalSettings(gs = {}) {
   globalSettings = gs;
+  globalsKnown = true;
+  const memory = store.meet(gs.state);
+  if (memory === "theirs") recallCapabilities(); // the plugin folder is new: the app's copy is all there is
+  if (memory === "ours") saveGlobal({ state: store.snapshot }); // nothing there yet, or a panel wrote back an older one
   const poll = Number(gs.pollSeconds) || 0;
   const hold = gs.holdPort === true || poll > 0;
+  const choices = JSON.stringify([gs.port, hold, poll, gs.baudRate, gs.terminator, gs.commId, gs.pinUac2 === true, gs.verboseLog === true]);
+  if (choices === connection) return;
+  connection = choices;
   const portWas = device.config.port;
   recorder.verbose = gs.verboseLog === true;
   log.setLevel(recorder.verbose ? "debug" : "info");
@@ -1110,16 +1183,11 @@ function applyGlobalSettings(gs = {}) {
 
 // The probe runs once when the device never answers: it tries the common framings
 // and speeds, and the working combination is saved so the next launch skips it.
-device.on("probe", async (ev) => {
+device.on("probe", (ev) => {
   volumeDial.status(ev.state === "start" ? "Probing…" : null);
   if (ev.state !== "found") return;
-  globalSettings = { ...globalSettings, baudRate: ev.baudRate, terminator: ev.terminator, commId: ev.commId };
-  try {
-    await streamDeck.settings.setGlobalSettings(globalSettings);
-    log.info(`Saved working settings: ${ev.baudRate} baud, terminator ${JSON.stringify(ev.terminator)}, CommID ${ev.commId ? "on" : "off"}`);
-  } catch (err) {
-    log.warn(`Could not save probe result: ${err?.message ?? err}`);
-  }
+  saveGlobal({ baudRate: ev.baudRate, terminator: ev.terminator, commId: ev.commId });
+  log.info(`${globalsKnown ? "Saved" : "Could not save"} working settings: ${ev.baudRate} baud, terminator ${JSON.stringify(ev.terminator)}, CommID ${ev.commId ? "on" : "off"}`);
 });
 
 // ---- Boot --------------------------------------------------------------------
@@ -1142,7 +1210,8 @@ if (process.env.ELEMENT_IV_NO_CONNECT !== "1") {
   // Nothing goes to the amp before the port settings are known (or the app fails to give them).
   let begin;
   amp.exclusive(() => new Promise((resolve) => (begin = resolve)));
-  await loadCapabilities();
+  await adoptCapabilitiesFile();
+  recallCapabilities();
   await streamDeck.connect();
   setTimeout(() => begin(), 3000);
   applyGlobalSettings(await streamDeck.settings.getGlobalSettings());

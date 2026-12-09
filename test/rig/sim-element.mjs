@@ -81,6 +81,7 @@ export class SimElement {
     { ID: 3, Name: "Flat", Type: "RCA", Active: false },
   ];
   firmware = "2.4.0";
+  profileBrings = {}; // profile ID → what activating it also sets in its output's DSP settings, e.g. { Loudness: { Enabled: "ON" } }
 
   // Faults and firmware variants the tests switch on and off.
   plugged = true;
@@ -244,6 +245,7 @@ export class SimElement {
         const p = this.profiles.find((x) => x.ID === cmd.ProfileID);
         if (!p) return { Status: false, Reason: "No such profile", ...echo };
         for (const q of this.profiles) if (q.Type === p.Type) q.Active = q === p;
+        this.#patch(this.settings.DSP[p.Type], this.profileBrings[p.ID] ?? {}, []);
         return { Status: true, ...echo };
       }
       case "Describe":

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0
+
+- **The plugin remembers across updates.** The offset you had before muting, your LED mode, the EQ names and the self-test's result are now also kept in the Stream Deck app's settings, so installing a new version no longer starts over. Until now an update ran the self-test again (the sound dropped for half a second), and a mute that was on during the update lost the offset to go back to. After installing 1.9.0 the self-test runs one last time.
+- **Mode keys can switch loudness, crossfeed and the LED** on or off, e.g. *Night* = speakers at −45 dB with loudness on and the LED off. They are set on the output the mode ends on, after its EQ profile and before the volume goes up, and they count for whether the key is lit.
+- **Room for a two-line title on a Mode key.** A title of more than ten letters wraps, and the picture is then smaller and higher, so the words no longer run across it. A third line still does.
+- Stream Deck library 3.0.7 (was 3.0.3). This clears two known weaknesses in libraries it brings along.
+- The self-test's result is no longer in `capabilities.json`, so deleting that file no longer runs the test again. It runs again by itself after a firmware update.
+
 ## 1.8.1
 
 - **New pictures for the Mode keys:** a D-pad, notes, a desktop PC, a film camera and a sleeping moon. *Game* is now called *Game Mode* in the list of symbols.

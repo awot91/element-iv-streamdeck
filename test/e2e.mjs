@@ -515,6 +515,82 @@ check("mode: a deleted EQ profile stops it before anything is switched", async (
   assert.deepEqual([sim.output, sim.settings.General["Input Mode"], deck.keyState(key)], ["RCA", "USB", 0]);
 });
 
+check("mode: loudness, crossfeed and the LED are set as well, on the output it switches to and before it gets louder", async ({ sim, deck }) => {
+  const panel = await readFile(path.join(PLUGIN, "ui/key.html"), "utf8");
+  for (const setting of ["loudness", "crossfeed", "led"]) {
+    const offered = [...panel.match(new RegExp(`setting="${setting}"[\\s\\S]*?</sdpi-select>`))[0].matchAll(/<option value="(\w+)"/g)].map((m) => m[1]);
+    assert.deepEqual(offered, ["keep", "ON", "OFF"], `${setting} in the panel`);
+  }
+  sim.volume.Headphone = -60;
+  await deck.launch(); // the speakers are live
+  const dial = deck.show("volume");
+  const night = deck.show(MODE, { column: 1, settings: { symbol: "night", sceneOutput: "Headphone", sceneVolume: "-50", loudness: "ON", crossfeed: "ON", led: "OFF" } });
+  const [loudness, crossfeed, led] = ["loudness", "crossfeed", "led"].map((kind, i) => deck.show(kind, { column: i, row: 1 }));
+  await ready(deck, dial);
+  await deck.until(() => deck.keyState(night) === 0 && deck.keyState(led) === 0, 3000, "the states");
+  await released(deck, sim);
+  const from = deck.sent.length;
+  const t = night.keyDown();
+  const lit = await deck.waitFor((m) => m.context === night.context && m.event === "setState" && m.payload.state === 1, 2000, "Night lit", from);
+  assert.ok(lit.t - t < AT_ONCE, `lit after ${lit.t - t} ms`);
+  await deck.until(() => sim.volume.Headphone === -50, 6000, "-50 dB");
+  await sleep(800);
+  const { Headphone: phones, RCA: speakers } = sim.settings.DSP;
+  assert.deepEqual([sim.output, phones.Loudness.Enabled, phones.Crossfeed.Enabled, sim.settings.UI["LED Mode"]], ["Headphone", "ON", "ON", "OFF"]);
+  assert.deepEqual([speakers.Loudness.Enabled, speakers.Crossfeed.Enabled], ["OFF", "OFF"], "the speakers' own settings are left alone");
+  const first = (find) => sim.log.findIndex(find);
+  const order = [first((e) => e.cmd.Configuration?.General?.["Output Mode"] === "Headphone"), first((e) => e.cmd.Configuration?.DSP?.Headphone?.Loudness), first((e) => e.cmd.Action === "UpdateVolume" && e.cmd.Delta > 0)];
+  assert.ok(order[0] !== -1 && order[0] < order[1] && order[1] < order[2], `the switch, loudness, turning up: commands ${order.join(", ")}`);
+  assert.deepEqual([night, loudness, crossfeed, led].map((key) => deck.keyState(key)), [1, 1, 1, 1], "the mode is lit, and the keys for what it set show it");
+  loudness.keyDown(); // the amp is no longer set that way
+  await deck.until(() => deck.keyState(night) === 0, 3000, "Night dark");
+  assert.equal(deck.alerts(night), 0);
+});
+
+check("mode: LED on brings back the user's own LED mode, and a mode may be nothing but that", async ({ sim, deck }) => {
+  sim.settings.UI["LED Mode"] = "5 MIN STANDBY";
+  await deck.launch();
+  const off = deck.show(MODE, { settings: { led: "OFF" } });
+  const on = deck.show(MODE, { column: 1, settings: { led: "ON" } });
+  await deck.until(() => deck.keyState(on) === 1 && deck.keyState(off) === 0, 5000, "lit for what is so");
+  off.keyDown();
+  await deck.until(() => sim.settings.UI["LED Mode"] === "OFF" && deck.keyState(off) === 1 && deck.keyState(on) === 0, 4000, "off");
+  on.keyDown();
+  await deck.until(() => sim.settings.UI["LED Mode"] === "5 MIN STANDBY" && deck.keyState(on) === 1 && deck.keyState(off) === 0, 4000, "the own LED mode back");
+  on.keyDown(); // already so: nothing to write
+  await sleep(1200);
+  assert.equal(sim.log.filter((e) => e.cmd.Configuration?.UI).length, 2);
+  assert.equal(deck.alerts(on) + deck.alerts(off), 0);
+});
+
+check("mode: what its EQ profile brings along is kept, and the mode's own choice comes after it", async ({ sim, deck }) => {
+  // A firmware that wants whole groups written: a stale reading would put the profile's reference level back.
+  await writeFile(path.join(deck.pluginDir, "capabilities.json"), JSON.stringify({ schema: 2, firmware: sim.firmware, testedAt: "before", steps: [{ name: "before", ok: true }], caps: { partialUpdates: false, valueForm: "bare", audition: true } }));
+  sim.profileBrings[1] = { Loudness: { Enabled: "OFF", ReferenceLevel: -30 }, Crossfeed: { Enabled: "ON" } };
+  sim.settings.DSP.Headphone.Loudness.Enabled = "ON";
+  await deck.launch();
+  const key = deck.show(MODE, { settings: { sceneOutput: "Headphone", sceneProfile: "1", loudness: "ON" } });
+  await sleep(700);
+  key.keyDown();
+  await deck.until(() => sim.output === "Headphone" && sim.profiles[1].Active && deck.keyState(key) === 1, 6000, "the headphones with their EQ");
+  await sleep(800);
+  assert.deepEqual(sim.settings.DSP.Headphone.Loudness, { Enabled: "ON", ReferenceLevel: -30 });
+  assert.equal(sim.settings.DSP.Headphone.Crossfeed.Enabled, "ON", "left as the profile set it");
+  assert.equal(deck.keyState(key), 1);
+});
+
+check("mode: a setting this firmware does not have stops it before anything is switched", async ({ sim, deck }) => {
+  delete sim.settings.DSP.Headphone.Crossfeed;
+  await deck.launch();
+  const key = deck.show(MODE, { settings: { sceneInput: "SPDIF", sceneOutput: "Headphone", crossfeed: "ON" } });
+  await sleep(700);
+  key.keyDown();
+  await deck.until(() => deck.alerts(key) === 1, 5000, "the warning");
+  await sleep(500);
+  assert.deepEqual([sim.output, sim.settings.General["Input Mode"], deck.keyState(key)], ["RCA", "USB", 0]);
+  assert.equal(sim.log.filter((e) => e.cmd.Configuration).length, 0, "nothing written");
+});
+
 check("mode: one that is not set up warns and changes nothing", async ({ sim, deck }) => {
   await deck.launch();
   const key = deck.show(MODE);
@@ -524,7 +600,7 @@ check("mode: one that is not set up warns and changes nothing", async ({ sim, de
   assert.equal(sim.log.filter((e) => e.cmd.Configuration).length, 0);
 });
 
-check("mode: the symbol fills the key; with a title it is smaller and the title sits under it", async ({ sim, deck }) => {
+check("mode: the symbol fills the key; with a title it is smaller, with one of two lines smaller still", async ({ sim, deck }) => {
   sim.plugged = false; // how the key looks has nothing to do with the amp
   const looks = async (key, size, title) => {
     const want = [await picture(`mode/${size.replace("*", "inactive")}@2x.png`), await picture(`mode/${size.replace("*", "active")}@2x.png`)];
@@ -536,8 +612,12 @@ check("mode: the symbol fills the key; with a title it is smaller and the title 
   assert.ok(key.last("setImage").t - key.shownAt < 150, `the symbol came after ${key.last("setImage").t - key.shownAt} ms`);
   key.setSettings({ symbol: "game", title: "Game" });
   await looks(key, "game/*-titled", "Game\n"); // the empty line lifts it off the tile's lower rim, like every other label
+  key.setSettings({ symbol: "night", title: "Game Mode" }); // ten letters fit on a line
+  await looks(key, "night/*-titled", "Game Mode\n");
   key.setSettings({ symbol: "night", title: " Movie night " });
-  await looks(key, "night/*-titled", "Movie\nnight\n");
+  await looks(key, "night/*-titled2", "Movie\nnight\n");
+  key.setSettings({ symbol: "pc", title: "Zoom and Teams calls" }); // a third line has no room of its own
+  await looks(key, "pc/*-titled2", "Zoom and\nTeams\ncalls\n");
   key.setSettings({ symbol: "night", title: "  " });
   await looks(key, "night/*", "");
   key.setSettings({ symbol: "no such thing" });
@@ -553,7 +633,7 @@ check("mode: every symbol offered in the panel can be shown, on every background
   await deck.launch();
   const seen = new Set();
   for (const [i, symbol] of offered.entries()) {
-    for (const title of ["", "Title"]) {
+    for (const title of ["", "Title", "Movie night"]) {
       for (const background of ["tile", "black"]) {
         const key = deck.show(MODE, { settings: { symbol, title, background }, context: `${symbol}-${title}-${background}`, column: i % 4 });
         await deck.until(() => image(key, 0) && image(key, 1), 2000, `${symbol}, ${title || "no title"}, ${background}`);
@@ -562,7 +642,7 @@ check("mode: every symbol offered in the panel can be shown, on every background
       }
     }
   }
-  assert.equal(seen.size, offered.length * 2 * 2 * 2, "no two of them look the same");
+  assert.equal(seen.size, offered.length * 3 * 2 * 2, "no two of them look the same");
 });
 
 check("mode: without the user's own picture the key falls back to its symbol, not to an empty tile", async ({ deck }) => {
@@ -743,10 +823,11 @@ check("connection: first contact tests how settings are written and leaves no tr
   const before = JSON.stringify(sim.settings);
   await deck.launch();
   const dial = deck.show("volume");
-  const caps = () => json(deck, "capabilities.json");
-  await deck.until(async () => (await caps())?.firmware === "2.4.0", 8000, "the self-test's result");
+  const caps = () => deck.globalSettings.state?.capabilities;
+  await deck.until(() => caps()?.firmware === "2.4.0", 8000, "the self-test's result");
   assert.equal(JSON.stringify(sim.settings), before);
-  assert.equal((await caps()).caps.audition, true);
+  assert.equal(caps().caps.audition, true);
+  await deck.until(async () => JSON.stringify((await json(deck, "state.json"))?.capabilities) === JSON.stringify(caps()), 2000, "the same in the plugin's own file");
   await ready(deck, dial);
   const tests = () => sim.log.filter((e) => e.cmd.Configuration?.UI).length;
   const once = tests();
@@ -755,9 +836,78 @@ check("connection: first contact tests how settings are written and leaves no tr
   assert.equal(tests(), once, "not again with the same firmware");
   sim.firmware = "2.5.0";
   dial.tap();
-  await deck.until(async () => (await caps())?.firmware === "2.5.0", 8000, "the second test");
+  await deck.until(() => caps()?.firmware === "2.5.0", 8000, "the second test");
   await sleep(500);
   assert.equal(JSON.stringify(sim.settings), before);
+});
+
+// ---- What the plugin remembers ----------------------------------------------------
+
+/** How often the self-test has run: it is the only one to write the screen's contrast. */
+const selfTests = (sim) => sim.log.filter((e) => e.cmd.Action === "Update" && e.cmd.Configuration?.UI?.["Screen Contrast"] !== undefined).length;
+
+check("memory: an update of the plugin keeps the offset under a mute, the LED mode and what the self-test found", { fresh: true }, async ({ sim, deck }) => {
+  sim.settings.DSP.RCA["Output Offset"].Offset = -6;
+  sim.settings.UI["LED Mode"] = "5 MIN STANDBY";
+  await deck.launch();
+  let mute = deck.show("mute");
+  let led = deck.show("led", { column: 1 });
+  await deck.until(() => deck.globalSettings.state?.capabilities?.firmware === "2.4.0", 8000, "the self-test's result in the app's settings");
+  await deck.until(() => deck.keyState(mute) === 0 && deck.keyState(led) === 0, 3000, "the states");
+  mute.keyDown();
+  led.keyDown();
+  await deck.until(() => offset(sim, "RCA") === -127.5 && sim.settings.UI["LED Mode"] === "OFF", 4000, "muted, and the LED off");
+  await deck.until(() => deck.globalSettings.state?.offsetBeforeMute?.RCA === -6 && deck.globalSettings.state?.ledOnMode === "5 MIN STANDBY", 2000, "both in the app's settings");
+  assert.equal(selfTests(sim), 1);
+  const kept = structuredClone(deck.globalSettings.state);
+  await deck.reinstall();
+  assert.equal(await json(deck, "state.json"), null, "the plugin's own folder is new");
+  await deck.launch();
+  mute = deck.show("mute", { context: "mute-updated" });
+  led = deck.show("led", { column: 1, context: "led-updated" });
+  await deck.until(() => deck.keyState(mute) === 1 && deck.keyState(led) === 1, 5000, "muted and LED off, as it was left");
+  await sleep(1500); // a self-test would have begun by now
+  mute.keyDown();
+  led.keyDown();
+  await deck.until(() => offset(sim, "RCA") === -6 && sim.settings.UI["LED Mode"] === "5 MIN STANDBY", 4000, "the own offset and the own LED mode").catch((err) => assert.fail(`${err.message}; offset ${offset(sim, "RCA")}, LED ${sim.settings.UI["LED Mode"]}`));
+  assert.equal(selfTests(sim), 1, "no second self-test");
+  assert.deepEqual(await json(deck, "state.json"), kept, "and the new folder has its copy again");
+});
+
+check("memory: a settings panel that writes back an older copy does not undo it", async ({ sim, deck }) => {
+  sim.settings.DSP.RCA["Output Offset"].Offset = -9;
+  await deck.launch();
+  const dial = deck.show("volume");
+  const mute = deck.show("mute", { column: 1 });
+  await ready(deck, dial);
+  await deck.until(() => deck.globalSettings.state?.capabilities, 2000, "the plugin's entry in the app's settings");
+  const panel = structuredClone(deck.globalSettings); // an open panel holds on to what it was given
+  mute.keyDown();
+  await deck.until(() => deck.globalSettings.state?.offsetBeforeMute?.RCA === -9, 3000, "the offset in the app's settings");
+  deck.changeGlobalSettings({ ...panel, pollSeconds: "5" }); // the user changes Sync display in that panel
+  await deck.until(() => deck.globalSettings.state?.offsetBeforeMute?.RCA === -9 && deck.globalSettings.pollSeconds === "5", 2000, "the plugin's entry back, with the user's change");
+  await deck.until(() => sim.openHandles === 1, 3000, "the port held open for the sync");
+});
+
+check("memory: an app that sends the plugin's own entries back does not set it off again", async ({ sim, deck }) => {
+  deck.echoGlobalSettings = true;
+  deck.globalSettings = { pollSeconds: "2" };
+  await deck.launch();
+  const dial = deck.show("volume");
+  const mute = deck.show("mute", { column: 1 });
+  await ready(deck, dial);
+  for (let i = 0; i < 3; i++) {
+    mute.keyDown();
+    await sleep(900);
+  }
+  const writes = () => deck.sent.filter((m) => m.event === "setGlobalSettings").length;
+  const settled = writes();
+  await sleep(1500);
+  assert.equal(writes(), settled, "no back and forth");
+  assert.ok(settled <= 4, `${settled} writes for one mute and the self-test's result`);
+  assert.equal((await deck.logText()).split("Element IV settings:").length - 1, 1, "the connection is set up once");
+  assert.deepEqual(deck.globalSettings.state?.offsetBeforeMute, { RCA: 0 }, "and the entry is there");
+  assert.equal(deck.globalSettings.pollSeconds, "2");
 });
 
 // ---- The rest --------------------------------------------------------------------

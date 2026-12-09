@@ -14,9 +14,12 @@ const NS = "com.awot.element-iv";
 const WHITE = "#ffffff", RED = "#ff3b47"; // the strip's text, unmuted and muted
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Windows lets go of a folder a moment after the process that used it has ended.
+const REMOVE = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
 
 export class MockStreamDeck {
   globalSettings = {};
+  echoGlobalSettings = false; // whether the plugin's own writes come back to it, as a settings panel's do
   sent = []; // every message from the plugin: { t, event, context, payload }
   stderr = "";
   exit = null; // { code, signal } once the plugin process has ended
@@ -32,13 +35,24 @@ export class MockStreamDeck {
     this.busPort = busPort;
   }
 
+  async #install() {
+    await mkdir(this.pluginDir, { recursive: true });
+    for (const item of ["bin", "imgs", "layouts", "ui", "manifest.json", "package.json"]) await cp(path.join(this.pluginSrc, item), path.join(this.pluginDir, item), { recursive: true });
+    await symlink(path.join(this.pluginSrc, "node_modules"), path.join(this.pluginDir, "node_modules"), "junction");
+  }
+
+  /** What installing an update does: the plugin's folder is replaced, the app keeps its settings for the plugin. */
+  async reinstall() {
+    await this.kill();
+    await rm(this.pluginDir, REMOVE);
+    await this.#install();
+  }
+
   async start() {
     const { WebSocketServer } = createRequire(path.join(this.pluginSrc, "bin", "plugin.js"))("ws");
     this.root = await mkdtemp(path.join(os.tmpdir(), "sd-rig-"));
     this.pluginDir = path.join(this.root, "Plugins", `${NS}.sdPlugin`);
-    await mkdir(this.pluginDir, { recursive: true });
-    for (const item of ["bin", "imgs", "layouts", "ui", "manifest.json", "package.json"]) await cp(path.join(this.pluginSrc, item), path.join(this.pluginDir, item), { recursive: true });
-    await symlink(path.join(this.pluginSrc, "node_modules"), path.join(this.pluginDir, "node_modules"), "junction");
+    await this.#install();
     this.#wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
     await new Promise((r) => this.#wss.once("listening", r));
     this.#port = this.#wss.address().port;
@@ -85,7 +99,7 @@ export class MockStreamDeck {
     await this.kill();
     for (const c of this.#wss.clients) c.terminate();
     await new Promise((r) => this.#wss.close(r));
-    await rm(this.root, { recursive: true, force: true });
+    await rm(this.root, REMOVE);
   }
 
   get alive() {
@@ -99,7 +113,10 @@ export class MockStreamDeck {
   #onMessage(msg) {
     this.sent.push({ t: Date.now(), ...msg });
     if (msg.event === "getGlobalSettings") this.#emit({ event: "didReceiveGlobalSettings", id: msg.id, payload: { settings: this.globalSettings } });
-    if (msg.event === "setGlobalSettings") this.globalSettings = msg.payload;
+    if (msg.event === "setGlobalSettings") {
+      this.globalSettings = msg.payload;
+      if (this.echoGlobalSettings) this.#emit({ event: "didReceiveGlobalSettings", payload: { settings: msg.payload } });
+    }
   }
 
   #emit(msg) {

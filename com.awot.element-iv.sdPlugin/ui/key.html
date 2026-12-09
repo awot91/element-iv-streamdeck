@@ -59,7 +59,7 @@
         </sdpi-select>
       </sdpi-item>
       <sdpi-item label="Title">
-        <sdpi-textfield setting="title" placeholder="No title, full-size symbol" maxlength="30"></sdpi-textfield>
+        <sdpi-textfield setting="title" placeholder="No title, full-size symbol" maxlength="21"></sdpi-textfield>
       </sdpi-item>
       <sdpi-item label="Input">
         <sdpi-select setting="sceneInput" placeholder="Leave as it is">
@@ -81,12 +81,34 @@
       <sdpi-item label="Volume (dB)">
         <sdpi-textfield setting="sceneVolume" placeholder="Leave as it is" pattern="^-?\d{1,3}([.,][05])?$"></sdpi-textfield>
       </sdpi-item>
+      <sdpi-item label="Loudness">
+        <sdpi-select setting="loudness" placeholder="Leave as it is">
+          <option value="keep">Leave as it is</option>
+          <option value="ON">On</option>
+          <option value="OFF">Off</option>
+        </sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="Crossfeed">
+        <sdpi-select setting="crossfeed" placeholder="Leave as it is">
+          <option value="keep">Leave as it is</option>
+          <option value="ON">On</option>
+          <option value="OFF">Off</option>
+        </sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="LED">
+        <sdpi-select setting="led" placeholder="Leave as it is">
+          <option value="keep">Leave as it is</option>
+          <option value="ON">On</option>
+          <option value="OFF">Off</option>
+        </sdpi-select>
+      </sdpi-item>
       <div class="note">
         One press sets all of it, in a safe order: the output is turned down before it goes live and up only at the very end.
         The key lights up while the amp is set this way; the level does not count, that is the dial's business.
       </div>
       <div class="note">
         Headphones without a level here come on at -40 dB or lower. The level is never above 0 dB.
+        Loudness and crossfeed are set for the output the mode ends on.
       </div>
     </div>
 
