@@ -100,6 +100,7 @@ export class Amp extends EventEmitter {
   #retryTimer = null;
   #attempt = 0;
   #refreshTimer = null;
+  #refreshMaxAge = Infinity; // what the refresh that timer stands for was asked to be
   #syncTimer = null;
   #syncRun = 0;
 
@@ -277,14 +278,20 @@ export class Amp extends EventEmitter {
     }
   }
 
-  /** refresh() in a moment; a page full of keys appearing makes one refresh, not one each. */
-  refreshSoon(maxAgeMs = 5000) {
+  /**
+   * refresh() when nobody has asked for it again for `quietMs`: a page full of keys appearing
+   * makes one refresh, not one each. It is as strict as the strictest of the requests.
+   */
+  refreshSoon(maxAgeMs = 5000, quietMs = 25) {
+    this.#refreshMaxAge = Math.min(this.#refreshMaxAge, maxAgeMs);
     clearTimeout(this.#refreshTimer);
     this.#refreshTimer = setTimeout(() => {
-      this.refresh(maxAgeMs).catch((err) => {
+      const age = this.#refreshMaxAge;
+      this.#refreshMaxAge = Infinity;
+      this.refresh(age).catch((err) => {
         if (!LINK_ERRORS.has(err?.code)) this.#log.warn(`refresh: ${err?.message ?? err}`); // the others are logged by #failed
       });
-    }, 25);
+    }, quietMs);
   }
 
   /** Reads everything again every `seconds` (0 = never). The next round starts after the last one has ended, so a slow amp is not asked faster than it answers. */

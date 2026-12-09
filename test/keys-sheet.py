@@ -39,8 +39,8 @@ ROWS = [  # image, label on the key, caption, what it shows
         ("dac-filter/minphase", "Min phase", "DAC Filter", "minimum phase"),
     ],
     [
-        ("mode/game/active", "", "Mode", "Game, in use"),
-        ("mode/game/inactive", "", "Mode", "Game, not in use"),
+        ("mode/game/active", "", "Mode", "Game Mode"),
+        ("mode/game/inactive", "", "Mode", "not in use"),
         ("mode/game/active-titled", "Game", "Mode", "with a title"),
         ("mode/music/active", "", "Mode", "Music"),
         ("mode/pc/active", "", "Mode", "PC"),

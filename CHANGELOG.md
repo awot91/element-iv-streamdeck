@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.1
+
+- **New pictures for the Mode keys:** a D-pad, notes, a desktop PC, a film camera and a sleeping moon. *Game* is now called *Game Mode* in the list of symbols.
+- **Using the deck brings all of it up to date.** After a key press or a turn of the dial, the plugin also re-reads the EQ profile and the level if they may have changed on the amp. Until now an EQ key could stay behind, and the strip could show *Headphones —* with no level, until you tapped it.
+- The icons in the Stream Deck app's action list no longer have specks of the artwork's captions under them.
+
 ## 1.8.0
 
 - **The Scene key is now called Mode, and every Mode key has its own symbol:** Game, Music, PC, Movies or Night (plain tiles until you pick one).

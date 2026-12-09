@@ -160,11 +160,13 @@ const desiredState = (ev) => (ev.payload.isInMultiAction && Number.isInteger(ev.
 
 /**
  * Runs what the user asked for and resolves with whether it worked. A failure is logged and
- * flagged on the key or dial that was used; success shows by itself.
+ * flagged on the key or dial that was used; success shows by itself. Then whatever else is on
+ * the deck and not up to date is read again, once nobody has used it for `quietMs`.
  */
-async function attempt(action, what, fn) {
+async function attempt(action, what, fn, quietMs) {
   try {
     await fn();
+    amp.refreshSoon(FRESH_MS, quietMs);
     return true;
   } catch (err) {
     log.error(`${what}: ${err?.message ?? err}`);
@@ -510,9 +512,14 @@ class VolumeDial extends SingletonAction {
   /** Applies what has been turned, in as few commands as possible: ticks that arrive during one command go into the next. */
   async #drive(action, turn) {
     Object.assign(turn, { running: true, output: null, misses: 0 });
-    const ok = await attempt(action, "Volume", async () => {
-      while (Math.abs(turn.db) >= 0.5) await amp.operate(() => this.#step(action.id, turn));
-    });
+    const ok = await attempt(
+      action,
+      "Volume",
+      async () => {
+        while (Math.abs(turn.db) >= 0.5) await amp.operate(() => this.#step(action.id, turn));
+      },
+      1000, // not between two ticks of a slow turn
+    );
     if (!ok) turn.failedAt = Date.now();
     Object.assign(turn, { db: 0, running: false, output: null });
     this.paint(action);
@@ -646,11 +653,6 @@ class SettingKey extends DeckKey {
 class OutputKey extends SettingKey {
   async beforeApply(cur, next, { settings }) {
     if (isOutput(next)) await lowerBeforeSwitch(next, startCap(settings, next));
-  }
-
-  async run(options) {
-    await super.run(options);
-    amp.refreshSoon(FRESH_MS); // the level of the output that is live now
   }
 }
 
@@ -908,7 +910,6 @@ class ModeKey extends DeckKey {
     } finally {
       for (const claim of claims) claim.release();
     }
-    amp.refreshSoon(FRESH_MS);
   }
 }
 

@@ -22,6 +22,8 @@ So every read takes a maximum age: `readConfig(2500)` means "a reading from the 
 
 *Why not poll all the time?* Holding the port open locks out JDS Labs Core, which is where the EQ is made. Polling is an option, not a requirement for being safe.
 
+*And the keys that were not pressed?* After everything the user does, `attempt()` asks for a refresh of whatever is on the deck and older than 2.5 seconds. Each of those readings queues on its own, so the next press gets in between, and after a turn of the dial the refresh waits until it has been quiet for a second. Being up to date is worth a few commands, but never a delayed tick.
+
 ### 2. A volume step runs exactly once
 
 `UpdateVolume +6` is a relative change. If its answer gets lost, there are two ways to be wrong: repeat a step that did run (+12 dB), or drop one that did not. It is the same problem as a payment request that times out: never repeat it blindly, look at the account first.

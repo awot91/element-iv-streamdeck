@@ -636,6 +636,35 @@ check("connection: switched on after the computer, the deck fills in by itself",
   await deck.until(() => sim.openHandles === 0, 1500, "the port to be given back right away");
 });
 
+for (const [what, use] of [
+  ["a setting key", ({ crossfeed }) => crossfeed.keyDown()],
+  ["an EQ key", ({ eq }) => eq.keyDown()],
+  ["the dial", ({ dial }) => dial.rotate(-1)],
+]) {
+  check(`connection: using ${what} also brings everything else on the deck up to date`, async ({ sim, deck }) => {
+    await deck.launch(); // the speakers are live
+    const dial = deck.show("volume");
+    const [output, input, loudness, crossfeed, filter, led] = ["output", "input", "loudness", "crossfeed", "dac-filter", "led"].map((kind, column) => deck.show(kind, { column }));
+    const eq = deck.show("profile", { settings: { profileId: "3" }, context: "speaker-eq" }); // one for the speakers; what changes is the headphones'
+    const other = deck.show("profile", { settings: { profileId: "1" }, context: "headphone-eq" });
+    await ready(deck, dial);
+    await deck.until(() => deck.keyState(other) === 0, 3000, "the EQ keys");
+    await sleep(PAUSE);
+    // Somebody uses the amp itself:
+    sim.pressKnob();
+    sim.volume.Headphone = -52;
+    Object.assign(sim.settings.General, { "Input Mode": "SPDIF" });
+    sim.settings.DSP.Headphone.Loudness.Enabled = "ON";
+    sim.settings.DAC["DAC Filter"] = "MIN PHASE";
+    sim.settings.UI["LED Mode"] = "OFF";
+    for (const p of sim.profiles) if (p.Type === "Headphone") p.Active = p.ID === 1;
+    use({ dial, crossfeed, eq });
+    const shown = () => [...[output, input, loudness, filter, led, other].map((key) => deck.keyState(key)), deck.strip(dial).label, deck.strip(dial).value].join(" ");
+    const want = `0 1 1 2 1 1 Headphones ${what === "the dial" ? "-53.0" : "-52.0"} dB`;
+    await deck.until(() => shown() === want, 4000, want).catch((err) => assert.fail(`${err.message}; the deck shows ${shown()}`));
+  });
+}
+
 check("connection: with Core on the port the strip says so, and recovers when Core is closed", async ({ sim, deck }) => {
   await deck.launch();
   const dial = deck.show("volume");
@@ -752,6 +781,16 @@ check("log: quiet while all is well, and a failure brings the messages before it
   dial.tap();
   await sleep(900);
   assert.match(await deck.logText(), /DEBUG Element IV → /);
+});
+
+check("send json: a setting changed that way shows on its key, also right after a reading", async ({ sim, deck }) => {
+  await deck.launch();
+  const key = deck.show("loudness");
+  const json = deck.show("send-json", { column: 1, settings: { json: '{"Action":"Update","Configuration":{"DSP":{"RCA":{"Loudness":{"Enabled":"ON"}}}}}' } });
+  await deck.until(() => deck.keyState(key) === 0, 5000, "the state");
+  json.keyDown();
+  await deck.until(() => deck.keyState(key) === 1, 3000, "loudness on");
+  assert.equal(sim.settings.DSP.RCA.Loudness.Enabled, "ON");
 });
 
 check("send json: answers land in last-response.json; nonsense is refused and harmless", async ({ sim, deck }) => {
