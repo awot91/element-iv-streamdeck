@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.2
+
+- **The Mute key has no words any more:** a speaker, or a struck-out one on red.
+- The Mute and LED symbols are full size, as drawn, like Output and Input.
+- The lit keys no longer show faint remains of the artwork's captions ("LED on", "Speakers live") along their lower edge.
+
 ## 1.7.1
 
 - While the output is muted, the strip keeps its words: the text turns red and the bar grey. In 1.7.0 it said *Phones muted*.

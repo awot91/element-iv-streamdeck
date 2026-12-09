@@ -30,6 +30,8 @@ const offset = (sim, out) => sim.settings.DSP[out]["Output Offset"].Offset;
 /** A JSON file the plugin writes, or null while it is missing or half written. */
 const json = (deck, name) => readFile(path.join(deck.pluginDir, name), "utf8").then(JSON.parse).catch(() => null);
 const actions = (sim, from = 0) => sim.log.slice(from).map((e) => e.cmd.Action);
+/** Every label a key has been given, blank ones left out. */
+const words = (key) => key.sent().filter((m) => m.event === "setTitle").map((m) => m.payload.title.trim()).filter(Boolean);
 
 // ---- Volume ----------------------------------------------------------------------
 
@@ -235,11 +237,12 @@ check("mute: pressing the dial mutes at once, spares the flash and gives the own
   assert.deepEqual({ label, value, bar, look }, { label: "Speakers", value: "-30.0 dB", bar: 53, look: "muted" }, "red text and a grey bar; the words and the level stay");
   await deck.until(() => offset(sim, "RCA") === -127.5, 3000, "the amp to be muted");
   assert.equal(sim.volume.RCA, -30, "the volume setting stays");
-  await deck.until(() => deck.keyState(key) === 1 && deck.title(key) === "Muted", 2000, "the Mute key to agree");
+  await deck.until(() => deck.keyState(key) === 1, 2000, "the Mute key to agree");
   assert.deepEqual(sim.log.filter((e) => e.cmd.Configuration).map((e) => e.cmd.Action), ["Audition"], "nothing written to flash");
   await sleep(500);
   dial.press();
   await deck.until(() => offset(sim, "RCA") === -12 && deck.strip(dial).look === "plain", 3000, "unmuted at the user's own offset");
+  assert.deepEqual(words(key), [], "no words on the key, muted or not");
 });
 
 check("mute: the own offset survives a restart of the plugin while muted", async ({ sim, deck }) => {
@@ -335,6 +338,16 @@ check("keys: a page that comes back shows the last known state before the amp is
   const again = deck.show("crossfeed", { context: "crossfeed-again" });
   await deck.until(() => deck.keyState(again) === 1, 1000, "the state");
   assert.ok(again.last("setState").t - again.shownAt < AT_ONCE);
+});
+
+check("keys: Output, Input, Mute and LED carry no words; one left by an earlier version goes even while the amp is off", async ({ sim, deck }) => {
+  sim.plugged = false;
+  await deck.launch();
+  const keys = ["output", "input", "mute", "led"].map((kind, column) => deck.show(kind, { column }));
+  await deck.until(() => keys.every((key) => key.last("setTitle")?.payload.title === ""), 1500, "the labels to be blanked");
+  sim.plug();
+  await deck.until(() => keys.every((key) => deck.keyState(key) !== null), 11_000, "the states");
+  assert.deepEqual(keys.flatMap(words), []);
 });
 
 check("keys: Output turns the headphones down before they can be heard", async ({ sim, deck }) => {

@@ -536,9 +536,10 @@ class VolumeDial extends SingletonAction {
 /**
  * One key per device setting. `path` addresses a leaf in the Describe tree (ACTIVE
  * stands for the output that is currently live); pressing the key moves to the next
- * entry of `values`, which are in the order of the key's states. State and title follow
- * the device, re-read after every change, so they stay right even when the setting is
- * changed in Core or on the knob.
+ * entry of `values`, which are in the order of the key's states. The state follows the
+ * device, re-read after every change, so it stays right even when the setting is changed in
+ * Core or on the knob. `label` is the text on the key: always the same one ("" for none), or
+ * a function of the value.
  *
  * Keys show nothing on success (the key's own state and the strip already reflect the
  * result); only a failure is flagged, with the Stream Deck app's warning overlay.
@@ -564,10 +565,12 @@ class SettingKey extends DeckKey {
   async beforeApply() {}
 
   paint(action) {
+    const { label } = this.spec;
     const value = amp.shown(resolvePath(this.spec.path, amp.shownOutput));
+    if (typeof label === "string") send(action.setTitle(lifted(label)));
     if (value === undefined) return; // nothing read yet: leave what the app shows from last time
     send(action.setState(this.stateFor(value)));
-    send(action.setTitle(lifted(this.spec.titleFor(value, amp.shownOutput))));
+    if (typeof label === "function") send(action.setTitle(lifted(label(value))));
   }
 
   async onKeyDown(ev) {
@@ -664,7 +667,7 @@ const outputKey = new OutputKey({
   glyphs: ["imgs/actions/output/headphones-glyph@2x.png", "imgs/actions/output/speakers-glyph@2x.png"],
   path: ["General", "Output Mode"],
   values: ["Headphone", "RCA"],
-  titleFor: () => "", // no label: the picture says which output is live
+  label: "", // the picture says which output is live
 });
 
 const muteKey = new MuteKey({
@@ -674,7 +677,7 @@ const muteKey = new MuteKey({
   path: ["DSP", ACTIVE, "Output Offset", "Offset"],
   values: [0, MUTE_OFFSET_DB],
   temporary: true,
-  titleFor: (v, mode) => (isMuteOffset(v) ? "Muted" : OUTPUT_SHORT[mode]),
+  label: "", // the red tile with the struck-out speaker says it
 });
 
 const settingKeys = [
@@ -685,7 +688,7 @@ const settingKeys = [
     glyphs: ["imgs/actions/input/usb-glyph@2x.png", "imgs/actions/input/optical-glyph@2x.png"],
     path: ["General", "Input Mode"],
     values: ["USB", "SPDIF"],
-    titleFor: () => "", // no label: the picture says which input is live
+    label: "", // the picture says which input is live
   }),
   muteKey,
   new SettingKey({
@@ -694,7 +697,7 @@ const settingKeys = [
     glyphs: ["imgs/actions/loudness/off-glyph@2x.png", "imgs/actions/loudness/on-glyph@2x.png"],
     path: ["DSP", ACTIVE, "Loudness", "Enabled"],
     values: ["OFF", "ON"],
-    titleFor: () => "Loudness", // one line: the amber tile already says it is on
+    label: "Loudness", // no "on" or "off": the amber tile says it
   }),
   new SettingKey({
     uuid: UUID.crossfeed,
@@ -702,7 +705,7 @@ const settingKeys = [
     glyphs: ["imgs/actions/crossfeed/off-glyph@2x.png", "imgs/actions/crossfeed/on-glyph@2x.png"],
     path: ["DSP", ACTIVE, "Crossfeed", "Enabled"],
     values: ["OFF", "ON"],
-    titleFor: () => "Crossfeed",
+    label: "Crossfeed",
   }),
   new SettingKey({
     uuid: UUID.dacFilter,
@@ -710,7 +713,7 @@ const settingKeys = [
     glyphs: ["imgs/actions/dac-filter/fast-glyph@2x.png", "imgs/actions/dac-filter/slow-glyph@2x.png", "imgs/actions/dac-filter/minphase-glyph@2x.png"],
     path: ["DAC", "DAC Filter"],
     values: ["FAST ROLLOFF", "SLOW ROLLOFF", "MIN PHASE"], // one impulse-response picture per filter
-    titleFor: (v) => ({ "FAST ROLLOFF": "Fast", "SLOW ROLLOFF": "Slow", "MIN PHASE": "Min phase" })[v] ?? "Filter",
+    label: (v) => ({ "FAST ROLLOFF": "Fast", "SLOW ROLLOFF": "Slow", "MIN PHASE": "Min phase" })[v] ?? "Filter",
   }),
   new LedKey({
     uuid: UUID.led,
@@ -718,7 +721,7 @@ const settingKeys = [
     glyphs: ["imgs/actions/led/on-glyph@2x.png", "imgs/actions/led/off-glyph@2x.png"],
     path: ["UI", "LED Mode"],
     values: ["ON", "OFF"],
-    titleFor: () => "", // no label: the lit tile says whether it is on
+    label: "", // the lit tile says whether it is on
   }),
 ];
 

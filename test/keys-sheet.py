@@ -18,28 +18,34 @@ bold = lambda px: ImageFont.truetype(str(FONTS / "DejaVuSans-Bold.ttf"), px)
 plain = lambda px: ImageFont.truetype(str(FONTS / "DejaVuSans.ttf"), px)
 
 BG, TILE, GAP, LEFT = (26, 27, 31), 144, 16, 16
-KEYS = [  # image, label on the key, caption, what it shows
-    ("output/headphones", "", "Output", "headphones live"),
-    ("output/speakers", "", "Output", "speakers live"),
-    ("input/usb", "", "Input", "USB"),
-    ("input/optical", "", "Input", "optical"),
-    ("mute/unmuted", "Phones", "Mute", "unmuted"),
-    ("mute/muted", "Muted", "Mute", "muted"),
-    ("led/on", "", "LED", "on"),
-    ("led/off", "", "LED", "off"),
-    ("loudness/off", "Loudness", "Loudness", "off"),
-    ("loudness/on", "Loudness", "Loudness", "on"),
-    ("crossfeed/off", "Crossfeed", "Crossfeed", "off"),
-    ("crossfeed/on", "Crossfeed", "Crossfeed", "on"),
-    ("dac-filter/fast", "Fast", "DAC Filter", "fast roll-off"),
-    ("dac-filter/slow", "Slow", "DAC Filter", "slow roll-off"),
-    ("dac-filter/minphase", "Min phase", "DAC Filter", "minimum phase"),
-    ("profile/inactive", "Flat", "EQ Profile", "not active"),
-    ("profile/active", "Flat", "EQ Profile", "active"),
-    ("scene/inactive", "PS5", "Scene", "not active"),
-    ("scene/active", "PS5", "Scene", "active"),
-    ("set-volume/key", "-45 dB", "Set Volume", "shows its level"),
-    ("send-json/key", "Describe", "Send JSON", "with a title"),
+ROWS = [  # image, label on the key, caption, what it shows
+    [
+        ("output/headphones", "", "Output", "headphones live"),
+        ("output/speakers", "", "Output", "speakers live"),
+        ("input/usb", "", "Input", "USB"),
+        ("input/optical", "", "Input", "optical"),
+        ("mute/unmuted", "", "Mute", "unmuted"),
+        ("mute/muted", "", "Mute", "muted"),
+        ("led/on", "", "LED", "on"),
+        ("led/off", "", "LED", "off"),
+    ],
+    [
+        ("loudness/off", "Loudness", "Loudness", "off"),
+        ("loudness/on", "Loudness", "Loudness", "on"),
+        ("crossfeed/off", "Crossfeed", "Crossfeed", "off"),
+        ("crossfeed/on", "Crossfeed", "Crossfeed", "on"),
+        ("dac-filter/fast", "Fast", "DAC Filter", "fast roll-off"),
+        ("dac-filter/slow", "Slow", "DAC Filter", "slow roll-off"),
+        ("dac-filter/minphase", "Min phase", "DAC Filter", "minimum phase"),
+    ],
+    [
+        ("profile/inactive", "Flat", "EQ Profile", "not active"),
+        ("profile/active", "Flat", "EQ Profile", "active"),
+        ("scene/inactive", "PS5", "Scene", "not active"),
+        ("scene/active", "PS5", "Scene", "active"),
+        ("set-volume/key", "-45 dB", "Set Volume", "shows its level"),
+        ("send-json/key", "Describe", "Send JSON", "with a title"),
+    ],
 ]
 BAR = [(0, "#2e9e5b"), (0.55, "#e0b23a"), (0.82, "#d9462b"), (1, "#7a1d12")]
 GREY_BAR = [(0, "#5a5a60"), (1, "#5a5a60")]
@@ -74,9 +80,7 @@ def strip(label, label_colour, value, value_colour, level, stops):
 
 
 def main():
-    per_row = 7
-    rows = -(-len(KEYS) // per_row)
-    sheet = Image.new("RGB", (LEFT + per_row * (TILE + GAP), 276 + rows * 204), BG)
+    sheet = Image.new("RGB", (LEFT + max(map(len, ROWS)) * (TILE + GAP), 276 + len(ROWS) * 204), BG)
     d = ImageDraw.Draw(sheet)
     level = (-30 + 80) / 94
     strips = [
@@ -89,8 +93,8 @@ def main():
         d.rounded_rectangle((x - 1, 15, x + 400, 216), radius=6, outline=(70, 71, 78))
         d.text((x, 228), name, font=bold(13), fill=(205, 205, 210))
         d.text((x + d.textlength(name + "  ", font=bold(13)), 228), "· " + what, font=plain(13), fill=(150, 150, 156))
-    for i, (image, label, name, what) in enumerate(KEYS):
-        x, y = LEFT + (i % per_row) * (TILE + GAP), 276 + (i // per_row) * 204
+    for row, col, (image, label, name, what) in ((r, c, key) for r, keys in enumerate(ROWS) for c, key in enumerate(keys)):
+        x, y = LEFT + col * (TILE + GAP), 276 + row * 204
         d.rounded_rectangle((x, y, x + TILE - 1, y + TILE - 1), radius=18, fill=(0, 0, 0))
         tile = Image.open(PLUGIN / f"imgs/actions/{image}@2x.png").convert("RGBA")
         sheet.paste(tile, (x, y), tile)

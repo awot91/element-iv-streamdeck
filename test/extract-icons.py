@@ -164,22 +164,16 @@ def glyph_alpha(kind, region, fill):
 
 
 # ---- Smaller drawings ------------------------------------------------------------
-# On every key tile the drawing alone is made smaller (72 %) and lifted a little, the
-# tile around it untouched, so the key's label sits under the drawing instead of on it
-# (and, on the keys without a label, the drawing is centred).
+# On every key with a label the drawing alone is made smaller (72 %) and lifted a little,
+# the tile around it untouched, so the label sits under the drawing instead of on it.
 # The drawing (with its interiors and its glow) is lifted off as a patch, the tile is
 # filled in behind it from its own surrounding fill, and the patch goes back scaled with
-# its centre at the given height. The Volume tile and the plugin's own icon carry no label
-# and are left as they are.
+# its centre at the given height. Tiles without a label are left exactly as drawn on the
+# sheet, full size: the keys named below, the Volume tile and the plugin's own icon.
 DRAWING_SCALE = 0.72
 DRAWING_CENTRE_Y = 0.44
-SMALLER_DRAWING = {name: (DRAWING_SCALE, DRAWING_CENTRE_Y) for names in CLASS.values() for name in names}
-# Keys that carry no label (the picture alone says what is live): the LED drawing sits in
-# the middle of the tile instead, and the Output and Input tiles are left exactly as drawn
-# on the sheet (full-size picture, already centred).
-SMALLER_DRAWING.update({"led-on": (DRAWING_SCALE, 0.5), "led-off": (DRAWING_SCALE, 0.5)})
-for name in ("headphones", "speakers", "usb", "optical"):
-    del SMALLER_DRAWING[name]
+NO_LABEL = {"headphones", "speakers", "usb", "optical", "unmuted", "muted", "led-on", "led-off"}
+SMALLER_DRAWING = [name for names in CLASS.values() for name in names if name not in NO_LABEL]
 
 
 def lift_drawing(box, kind):
@@ -297,7 +291,8 @@ def cut_tile(box):
                 for c in range(3):
                     sub[y, sm[y], c] = np.interp(np.nonzero(sm[y])[0], xi, sub[y, xi, c])
         for _ in range(300):
-            nb = (np.roll(sub, 1, 0) + np.roll(sub, -1, 0) + np.roll(sub, 1, 1) + np.roll(sub, -1, 1)) / 4
+            around = np.pad(sub, ((1, 1), (1, 1), (0, 0)), mode="edge")
+            nb = (around[:-2, 1:-1] + around[2:, 1:-1] + around[1:-1, :-2] + around[1:-1, 2:]) / 4
             sub[sm] = nb[sm]
         region[y0_:y1_, x0_:x1_] = sub
     diff = np.abs(region - BG).max(axis=2)
@@ -355,8 +350,8 @@ def blank_tile(box, kind):
 
 BLANK = {name: blank_tile(BOXES[name], kind) for name, kind in (("profile-off", "dark"), ("profile-on", "amber"))}
 
-for name, (factor, centre_y) in SMALLER_DRAWING.items():
-    shrink_drawing(BOXES[name], {k: v for v, ks in CLASS.items() for k in ks}[name], factor, centre_y)
+for name in SMALLER_DRAWING:
+    shrink_drawing(BOXES[name], {k: v for v, ks in CLASS.items() for k in ks}[name], DRAWING_SCALE, DRAWING_CENTRE_Y)
 
 tiles = {name: cut_tile(box) for name, box in BOXES.items()}
 for rel, name in KEYS.items():
