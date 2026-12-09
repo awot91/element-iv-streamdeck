@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1
+
+- **Mute and Mode show their state by colour when the symbol stands without its tile.** With *Look → Background* set to black, the app's background, a colour or a picture, the speaker is now red while muted, and a Mode key's symbol is amber while the mode is in use. Until now the colour was only in the tile: on black a mode in use was a slightly warmer white than one that is not, and the muted speaker differed by its stroke alone. The plugin's own keys look as before.
+
 ## 1.9.0
 
 - **The plugin remembers across updates.** The offset you had before muting, your LED mode, the EQ names and the self-test's result are now also kept in the Stream Deck app's settings, so installing a new version no longer starts over. Until now an update ran the self-test again (the sound dropped for half a second), and a mute that was on during the update lost the offset to go back to. After installing 1.9.0 the self-test runs one last time.

@@ -1040,6 +1040,37 @@ check("looks: the last choice wins, also when the one before it took longer to d
   }
 });
 
+check("looks: off their tiles, the Mute and Mode symbols show their state by colour", async ({ sim, deck }) => {
+  sim.plugged = false; // how a key looks has nothing to do with the amp
+  const { PNG } = await import(pathToFileURL(path.join(PLUGIN, "node_modules/pngjs/lib/png.js")));
+  /** Green and blue of everything on the key, as a share of its red: [1, 1] is white or grey. */
+  const cast = (dataUrl) => {
+    const { data } = PNG.sync.read(Buffer.from(dataUrl.split(",")[1], "base64"));
+    const sum = [0, 0, 0];
+    for (let i = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += data[i + c];
+    return [sum[1] / sum[0], sum[2] / sum[0]];
+  };
+  const white = ([g, b]) => g > 0.85 && b > 0.85;
+  const red = ([g, b]) => g < 0.3 && b < 0.35; // #ff3b47, what the strip turns while muted
+  const amber = ([g, b]) => g > 0.55 && g < 0.75 && b < 0.25; // #ffa62b, the lit tiles
+  await deck.launch();
+  const shows = async (key, [off, on], what) => {
+    await deck.until(() => image(key, 0)?.startsWith("data:image/png") && image(key, 1)?.startsWith("data:image/png"), 3000, `${what}: a picture for each state`);
+    const got = [cast(image(key, 0)), cast(image(key, 1))];
+    assert.ok(off(got[0]) && on(got[1]), `${what}: ${got.map((c) => c.map((v) => v.toFixed(2)).join("/")).join(" and ")}`);
+  };
+  const keys = [];
+  const show = (kind, settings) => keys[keys.push(deck.show(kind, { settings, column: keys.length % 4, context: `key-${keys.length}` })) - 1];
+  for (const background of ["black", "app"]) {
+    await shows(show("mute", { background }), [white, red], `Mute, ${background}`);
+    for (const [symbol, title] of [["game", ""], ["night", "Night"], ["movies", "Movie night"]]) {
+      await shows(show(MODE, { symbol, title, background }), [white, amber], `Mode ${symbol}, ${background}`);
+    }
+  }
+  await shows(show("output", { background: "black" }), [white, white], "Output, which says it with its picture");
+  for (const key of keys) assert.equal(deck.alerts(key), 0);
+});
+
 check("looks: a picture that is gone is reported once, not every few seconds", async ({ deck }) => {
   await deck.launch();
   const dial = deck.show("volume", { settings: { background: "image", bgImage: path.join(deck.root, "nope.png") } });

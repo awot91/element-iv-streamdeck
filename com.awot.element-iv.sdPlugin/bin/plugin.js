@@ -75,6 +75,10 @@ const BAR_BG = "#2b2b2b";
 const BAR_FLOOR_DB = -80; // bottom of the bar; below this is effectively silent
 const TEXT = "#ffffff";
 const TEXT_MUTED = "#ff3b47";
+// A key's symbol without its tile (on black, say) has nothing but its own colour to show the
+// state with. Mute and Mode, whose symbols are much the same drawing in both states, colour it.
+const SYMBOL_MUTED = TEXT_MUTED; // the red the strip turns
+const SYMBOL_ACTIVE = "#ffa62b"; // the amber of the lit tiles
 
 function pctFor(vol) {
   const pct = ((vol - BAR_FLOOR_DB) / (MAX_VOLUME_DB - BAR_FLOOR_DB)) * 100;
@@ -292,17 +296,23 @@ class DeckKey extends SingletonAction {
   #settings = new Map(); // action id → settings as the app stores them
   #look = new KeyLook();
   #glyphs;
+  #tints;
 
-  /** `glyphs`: the symbol alone, one file per state. A key whose look depends on its settings overrides images() instead. */
-  constructor(uuid, glyphs = []) {
+  /**
+   * `glyphs`: the symbol alone, one file per state; `tints`: its colour in that state when it
+   * stands without its tile (none: as it was drawn). A key whose look depends on its settings
+   * overrides images() instead.
+   */
+  constructor(uuid, glyphs = [], tints = []) {
     super();
     this.manifestId = uuid;
     this.#glyphs = glyphs;
+    this.#tints = tints;
   }
 
-  /** The image files for each state of a key with these settings: { glyph, tile }, as in key-image.js. */
+  /** The image files for each state of a key with these settings: { glyph, tile, tint }, as in key-image.js. */
   images() {
-    return this.#glyphs.map((glyph) => ({ glyph: inPlugin(glyph) }));
+    return this.#glyphs.map((glyph, state) => ({ glyph: inPlugin(glyph), tint: this.#tints[state] }));
   }
 
   #applyLook(action, settings, options) {
@@ -586,7 +596,7 @@ class VolumeDial extends SingletonAction {
  */
 class SettingKey extends DeckKey {
   constructor(spec) {
-    super(spec.uuid, spec.glyphs);
+    super(spec.uuid, spec.glyphs, spec.tints);
     this.spec = spec;
   }
 
@@ -728,6 +738,7 @@ const muteKey = new MuteKey({
   uuid: UUID.mute,
   name: "Mute",
   glyphs: ["imgs/actions/mute/unmuted-glyph@2x.png", "imgs/actions/mute/muted-glyph@2x.png"],
+  tints: [null, SYMBOL_MUTED],
   path: ["DSP", ACTIVE, "Output Offset", "Offset"],
   values: [0, MUTE_OFFSET_DB],
   temporary: true,
@@ -868,7 +879,7 @@ class ModeKey extends DeckKey {
     const size = ["", "-titled"][lines] ?? "-titled2"; // the drawing as large as the title lets it be (imgs/actions/mode)
     return ["inactive", "active"].map((state) => {
       const file = `imgs/actions/mode/${symbol}/${state}${size}`;
-      return { glyph: inPlugin(`${file}-glyph@2x.png`), tile: inPlugin(`${file}@2x.png`) };
+      return { glyph: inPlugin(`${file}-glyph@2x.png`), tile: inPlugin(`${file}@2x.png`), tint: state === "active" ? SYMBOL_ACTIVE : null };
     });
   }
 

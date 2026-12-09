@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const pluginSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../com.awot.element-iv.sdPlugin");
-const { encodePng, loadRaster, blank, crop, resizeCover, over } = await import(pathToFileURL(path.join(pluginSrc, "bin/raster.js")));
+const { encodePng, loadRaster, blank, crop, resizeCover, over, tinted } = await import(pathToFileURL(path.join(pluginSrc, "bin/raster.js")));
 const { appBackgroundFile } = await import(pathToFileURL(path.join(pluginSrc, "bin/app-profiles.js")));
 const { backgroundFor, STRIP_W, STRIP_H } = await import(pathToFileURL(path.join(pluginSrc, "bin/strip-background.js")));
 const { keyImageFor } = await import(pathToFileURL(path.join(pluginSrc, "bin/key-image.js")));
@@ -111,6 +111,36 @@ try {
   await assert.rejects(keyImageFor({ background: "own", img0: path.join(root, "missing.png") }, 0, { glyph }, {}), /not found/);
   console.log("ok  keys: symbol on black / colour / the app's key background slice; own picture per state; plugin's own tiles untouched");
 
+  // ---- keys: off its tile, a symbol can take the tile's colour along
+  /** Green and blue of everything drawn, as a share of its red: [1, 1] is white or grey. */
+  const cast = (img) => {
+    const sum = [0, 0, 0];
+    for (let i = 0; i < img.data.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += img.data[i + c];
+    return [sum[1] / sum[0], sum[2] / sum[0]];
+  };
+  const near = (got, want, what) => assert.ok(got.every((v, i) => Math.abs(v - want[i]) < 0.03), `${what}: ${got.map((v) => v.toFixed(2))}, expected about ${want.map((v) => v.toFixed(2))}`);
+  const speaker = path.join(pluginSrc, "imgs/actions/mute/muted-glyph@2x.png");
+  const red = "#ff3b47";
+  const plain = decode(await keyImageFor({ background: "black" }, 1, { glyph: speaker }, {}));
+  assert.ok(cast(plain).every((v) => v > 0.85), `without a tint the symbol is as drawn (${cast(plain)})`);
+  const inRed = decode(await keyImageFor({ background: "black" }, 1, { glyph: speaker, tint: red }, {}));
+  near(cast(inRed), [0x3b / 0xff, 0x47 / 0xff], "the muted speaker on black");
+  assert.deepEqual(px(inRed, 2, 2), [0, 0, 0, 255], "the background is not coloured");
+  for (let i = 3; i < plain.data.length; i += 4) assert.equal(inRed.data[i], plain.data[i]); // every pixel as opaque as before
+  const lit = (img) => { let n = 0; for (let i = 0; i < img.data.length; i += 4) if (Math.max(img.data[i], img.data[i + 1], img.data[i + 2]) > 40) n++; return n; };
+  assert.ok(Math.abs(lit(inRed) - lit(plain)) < lit(plain) * 0.05, "the same shape, light and shade and all");
+  const onBlue = decode(await keyImageFor({ background: "color", bgColor: "#000040" }, 1, { glyph: speaker, tint: red }, {}));
+  assert.deepEqual(px(onBlue, 2, 2), [0, 0, 0x40, 255]);
+  assert.ok(cast(onBlue)[0] < 0.3, "in colour on a colour of the user's as well");
+  // the app's background: a tinted and a plain symbol on the same key are two pictures
+  const tintCtx = { ...keyCtx, actionUuid: "com.awot.element-iv.mute" };
+  const appPlain = await keyImageFor({ background: "app" }, 1, { glyph: speaker }, tintCtx);
+  const appRed = await keyImageFor({ background: "app" }, 1, { glyph: speaker, tint: red }, tintCtx);
+  assert.notEqual(appRed, appPlain, "the tint is part of what is remembered for the app's background");
+  assert.equal(await keyImageFor({ background: "app" }, 1, { glyph: speaker }, tintCtx), appPlain, "and asking again for the plain one gives the plain one");
+  assert.equal(await keyImageFor({ background: "tile" }, 1, { glyph: speaker, tint: red }, {}), null, "the plugin's own key has its colour already");
+  console.log("ok  keys: a symbol with a tint is drawn in that colour on black, on a colour and on the app's background; never on the plugin's own key");
+
   // ---- raster ops
   const big = blank(10, 10, [1, 2, 3, 255]);
   const small = resizeCover(big, 4, 2);
@@ -124,7 +154,13 @@ try {
   assert.deepEqual(px(dst, 0, 0), [128, 128, 128, 255]);
   const round = await loadRaster(ownFile);
   assert.deepEqual([round.width, round.height], [300, 100]);
-  console.log("ok  raster: cover-resize, crop, alpha-over, PNG round trip");
+  const greys = blank(2, 1, [128, 128, 128, 200]);
+  greys.data.set([255, 255, 255, 255], 4);
+  const amber = tinted(greys, [255, 166, 43]);
+  assert.deepEqual(px(amber, 1, 0), [255, 166, 43, 255], "white takes the colour whole");
+  assert.deepEqual(px(amber, 0, 0), [128, 83, 22, 200], "grey takes half of it, and is as transparent as before");
+  assert.deepEqual(px(greys, 0, 0), [128, 128, 128, 200], "the picture it was made from is left alone");
+  console.log("ok  raster: cover-resize, crop, alpha-over, tint, PNG round trip");
 
   console.log("\nall look checks passed");
 } finally {
