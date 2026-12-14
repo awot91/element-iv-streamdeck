@@ -97,6 +97,7 @@ class FakeElementIV {
   requireFullGroups = false; // when true, reject patches that omit siblings (a stricter firmware)
   acceptCurrentForm = false; // when true, leaves must be written as {"Current": v}
   ignoreNext = false; // simulate a lost reply
+  swallowNextReply = false; // the command runs, and its answer never arrives
   wantBaud = null; // when set, only answer at this baud rate
   garble = false; // … and answer garbage at the others
   wantTerminator = undefined; // when set, only answer to commands ending with this
@@ -227,6 +228,10 @@ class FakeSerialPort extends EventEmitter {
       if (sim.wantTerminator !== undefined && !text.endsWith("}" + sim.wantTerminator)) return;
     }
     const reply = JSON.stringify(sim.handle(cmd), null, cmd["Format Output"] ? 2 : 0) + (sim.framing === "nul" ? "\0" : "\r\n");
+    if (sim.swallowNextReply) {
+      sim.swallowNextReply = false;
+      return;
+    }
     // Deliver in two chunks with a small delay to exercise the framer.
     const cut = Math.floor(reply.length / 2);
     setTimeout(() => this.emit("data", Buffer.from(reply.slice(0, cut))), 5);
@@ -308,6 +313,29 @@ sim.ignoreNext = true;
 await assert.rejects(() => dev.getVolume("Headphone"), (e) => e.code === "TIMEOUT");
 assert.equal(await dev.getVolume("Headphone"), -127.5, "queue keeps working after a timeout");
 console.log("ok  lost reply → TIMEOUT, queue recovers");
+
+{
+  // An answer and the next command can fall into the same millisecond: a slow answer, with the
+  // next command already waiting. If that command is a volume step and its own answer is lost,
+  // it must not be taken for one that is stuck behind a leftover and sent a second time. The
+  // clock stands still here, so that everything falls into one millisecond.
+  const clock = Date.now;
+  const now = clock();
+  Date.now = () => now;
+  try {
+    assert.equal(await dev.getVolume("RCA"), -32);
+    const sent = sim.requests.length;
+    sim.swallowNextReply = true;
+    await assert.rejects(() => dev.updateVolume("RCA", -2), (e) => e.code === "TIMEOUT");
+    assert.equal(sim.requests.slice(sent).filter((r) => r.Action === "UpdateVolume").length, 1, "the step went out once");
+    assert.equal(sim.volume.RCA, -34, "and ran once");
+  } finally {
+    Date.now = clock;
+  }
+  assert.equal(await dev.getVolume("RCA"), -34, "the level tells that it ran");
+  assert.equal(await dev.updateVolume("RCA", 2), -32); // as it was, for the checks that follow
+  console.log("ok  a step whose answer is lost is not sent again, even in the millisecond of the answer before it");
+}
 
 const d = await dev.send({ Action: "Describe", "Format Output": true });
 assert.equal(d.Firmware, "2.1.3");

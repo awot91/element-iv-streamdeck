@@ -159,6 +159,24 @@ const quiet = { debug() {}, info() {}, warn() {}, error() {} };
   assert.deepEqual([undefined, null, 0, -12, -127.5].map(isMuteOffset), [false, false, false, false, true]);
   console.log("ok  amp: operations run one after the other; claims cover readings without touching them");
 }
+{
+  // The amp's last answer and its port closing can fall into the same millisecond. The answer
+  // came first, so the amp is gone. The clock stands still here, so that they do.
+  const clock = Date.now;
+  const now = clock();
+  Date.now = () => now;
+  try {
+    const device = new EventEmitter();
+    const amp = new Amp(device, quiet);
+    device.emit("answered");
+    device.emit("disconnected");
+    await sleep(900);
+    assert.equal(amp.error?.code, "NOT_FOUND");
+  } finally {
+    Date.now = clock;
+  }
+  console.log("ok  amp: a port that closes in the millisecond of the last answer still counts as gone");
+}
 
 console.log("\nall unit checks passed");
 process.exit(0);

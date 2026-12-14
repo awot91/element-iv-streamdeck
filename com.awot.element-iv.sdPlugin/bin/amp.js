@@ -96,7 +96,7 @@ export class Amp extends EventEmitter {
   #claimSeq = 0;
   #operatedAt = 0; // when the user last did something, and when that last failed
   #operationFailedAt = 0;
-  #answeredAt = 0;
+  #answers = 0; // counted, because the last answer and the port closing can share a millisecond
   #retryTimer = null;
   #attempt = 0;
   #refreshTimer = null;
@@ -112,9 +112,9 @@ export class Amp extends EventEmitter {
     device.on("disconnected", () => {
       // A stale handle is replaced within a moment by whoever was using it; only a port that
       // stays away is worth showing.
-      const at = Date.now();
+      const answers = this.#answers;
       setTimeout(() => {
-        if (this.#answeredAt < at) this.#failed(new DeviceError("The Element IV was disconnected.", "NOT_FOUND"));
+        if (this.#answers === answers) this.#failed(new DeviceError("The Element IV was disconnected.", "NOT_FOUND"));
       }, 800).unref?.();
     });
   }
@@ -317,7 +317,7 @@ export class Amp extends EventEmitter {
   // ---- Losing and finding the amp ------------------------------------------------------
 
   #answered() {
-    this.#answeredAt = Date.now();
+    this.#answers++;
     if (!this.error) return;
     this.#log.info("the Element IV answers again");
     this.error = null;

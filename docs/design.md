@@ -30,6 +30,7 @@ So every read takes a maximum age: `readConfig(2500)` means "a reading from the 
 
 - **Leftovers in the amp's buffer.** The firmware answers one buffered command per terminator byte, so an old command can use up the turn of a new one. The plugin drains the buffer with bare terminators. The trap: the new command is in that buffer too, and draining *runs* it. Version 1.6 then sent it again. Now the drain listens for the command's own ID; only if the buffer runs dry without it is the command sent again.
 - **No answer at all.** The plugin reads the level. Changed: the step ran. Unchanged: it did not, and the dial still has it to do.
+- **Telling the two apart.** A leftover has used up a command's turn if the amp sent anything after the command went out. That is counted, not timed. The answer before a command and the command itself can fall into the same millisecond, and up to version 1.9.2 a step whose own answer was then lost was taken for stuck behind a leftover, and sent again.
 
 Everything else the plugin sends is absolute ("output = headphones"), so it can be repeated safely, and is, once, when the connection drops.
 

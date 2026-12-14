@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.3
+
+- **A volume step can no longer go out twice after a lost answer.** To tell an answer that never came from one that was spent on an earlier command, the plugin compared times to the millisecond. If the answer before a volume step arrived in the very millisecond the step was sent, and the step's own answer was then lost, the step was sent a second time. Answers are counted now. A step without an answer is never repeated: the level is read to see whether it ran.
+- **An amp that is unplugged in the millisecond of its last answer is shown as gone.** The same comparison could miss it, and the keys then kept their last state until the next press.
+
 ## 1.9.2
 
 - **EQ Profile, Loudness and Crossfeed show their state by colour too** when the symbol stands without its tile (*Look → Background* set to black, the app's background, a colour or a picture): amber while the profile is in use or the setting is on. Until now they were only brighter than when off. Output, Input, DAC Filter and LED stay as they are, because each of their states has a drawing of its own.

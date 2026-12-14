@@ -202,7 +202,7 @@ export class ElementIV extends EventEmitter {
   #lastWrite = 0;
   #idleTimer = null;
   #rawBytes = 0;
-  #lastObjectAt = 0;
+  #replies = 0; // how many objects the device has sent; counted, because two can share a millisecond
   #flushing = false;
   #salvage = null; // { id, reply } while draining: the command whose own answer may still come
   #modeLogged = false;
@@ -533,13 +533,13 @@ export class ElementIV extends EventEmitter {
     this.#idleTimer.unref?.();
   }
 
-  /** Ends the wait for a reply: with the reply, or with an error, which then says which command it was and when it was sent. */
+  /** Ends the wait for a reply: with the reply, or with an error, which then says which command it was and how many replies there had been when it was sent. */
   #settle(id, outcome) {
     const entry = this.#pending.get(id);
     if (!entry) return;
     this.#pending.delete(id);
     clearTimeout(entry.timer);
-    if (outcome instanceof Error) entry.reject(Object.assign(outcome, { commId: id, sentAt: entry.sentAt }));
+    if (outcome instanceof Error) entry.reject(Object.assign(outcome, { commId: id, repliesBefore: entry.repliesBefore }));
     else entry.resolve(outcome);
   }
 
@@ -554,7 +554,7 @@ export class ElementIV extends EventEmitter {
       const waiting = [...this.#pending.values()].filter((e) => e.anyReply);
       if (waiting.length === 1) entry = waiting[0];
     }
-    this.#lastObjectAt = Date.now();
+    this.#replies++;
     if (!entry) {
       if (this.#flushing) {
         if (id !== undefined && id === this.#salvage?.id) this.#salvage.reply = obj;
@@ -605,8 +605,10 @@ export class ElementIV extends EventEmitter {
         return this.#checked(await this.#exchange(command), command);
       } catch (err) {
         // Exchanges are serialized, so any object parsed since this command was sent is a
-        // reply the device produced in response to our bytes.
-        const outOfStep = err?.code === "OUT_OF_STEP" || (err?.code === "TIMEOUT" && this.#lastObjectAt >= err.sentAt);
+        // reply the device produced in response to our bytes. "Since" is by count: the answer
+        // before this command and the command itself can fall into the same millisecond, and a
+        // step whose own answer is then lost would be taken for stuck, and sent a second time.
+        const outOfStep = err?.code === "OUT_OF_STEP" || (err?.code === "TIMEOUT" && this.#replies > err.repliesBefore);
         if (outOfStep && attempt < 2) {
           this.#logger.info?.(`Element IV: reply was for an earlier command; draining the device buffer for ${command.Action}`);
           const answer = await this.#drainFor(err.commId);
@@ -685,7 +687,7 @@ export class ElementIV extends EventEmitter {
         const seen = this.#rawBytes - rawBefore;
         this.#settle(id, new DeviceError(`No reply from the Element IV within ${timeoutMs} ms (${command.Action}); ${seen} byte(s) received meanwhile.`, "TIMEOUT"));
       }, timeoutMs);
-      this.#pending.set(id, { id, port, resolve, reject, timer, sentAt: Date.now(), action: command.Action, anyReply });
+      this.#pending.set(id, { id, port, resolve, reject, timer, repliesBefore: this.#replies, action: command.Action, anyReply });
     });
 
     this.#logger.debug?.(`Element IV → ${JSON.stringify(text)}`);
@@ -762,7 +764,7 @@ export class ElementIV extends EventEmitter {
           return succeed(await this.#exchange(getVolume, opts));
         } catch (err) {
           if (err?.code === "OUT_OF_STEP") answered = true;
-          else if (err?.code === "TIMEOUT") answered = this.#lastObjectAt >= err.sentAt;
+          else if (err?.code === "TIMEOUT") answered = this.#replies > err.repliesBefore;
           else if (err?.code !== "BAD_REPLY") throw err; // (garbage: not this variant)
         }
         if (answered) {
