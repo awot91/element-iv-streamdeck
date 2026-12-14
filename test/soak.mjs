@@ -187,7 +187,10 @@ if (failure) {
   const log = (await deck.logText()).trim().split("\n").slice(-25).map((l) => `  ${l.slice(0, 220)}`).join("\n");
   console.log(`FAIL  seed ${seed}, round ${rounds}: ${failure.message}\n\nwhat happened:\n  ${done.slice(-30).join("\n  ")}\n\nlog:\n${log}`);
 } else {
-  console.log(`ok    seed ${seed}: ${rounds} rounds, ${done.length} events, ${sim.log.length} commands, ${sim.opens} times connected; no rule broken, deck and amp always agreed in the end`);
+  // How often the Mode key did each of the two things a press of it can do, by the plugin's own log.
+  const log = await deck.logText();
+  const times = (what) => log.split(what).length - 1;
+  console.log(`ok    seed ${seed}: ${rounds} rounds, ${done.length} events, ${sim.log.length} commands, ${sim.opens} times connected, a mode set ${times("Mode: input ")} times and gone back from ${times("Mode: back to ")} times; no rule broken, deck and amp always agreed in the end`);
 }
 await deck.stop();
 await sim.stop();

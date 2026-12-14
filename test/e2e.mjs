@@ -1085,6 +1085,435 @@ check("looks: a picture that is gone is reported once, not every few seconds", a
   await deck.until(() => key.sent().filter((m) => m.event === "setImage" && m.payload.image?.startsWith("data:image/png")).length === 2, 2000, "two images");
 });
 
+// ---- Mode: a second press goes back ---------------------------------------------------
+
+/** Everything about the simulated amp that a mode could have changed, in one piece of text. */
+const whole = (sim) => JSON.stringify({ settings: sim.settings, volume: sim.volume, active: sim.profiles.filter((p) => p.Active).map((p) => p.ID) });
+/** What was done to the amp since command number `from`, without the questions. */
+const changes = (sim, from) => sim.log.slice(from).filter((e) => ["UpdateVolume", "ActivateProfile", "Update", "Audition"].includes(e.cmd.Action));
+const home = async (deck) => (await json(deck, "state.json"))?.home;
+
+check("mode back: a second press goes back to how the amp was set, in the safe order, and the key goes dark at once", async ({ sim, deck }) => {
+  // The user's own setup: headphones on USB at -25 dB, with their second profile.
+  sim.settings.General["Output Mode"] = "Headphone";
+  sim.volume.Headphone = -25;
+  [sim.profiles[0].Active, sim.profiles[1].Active] = [false, true];
+  await deck.launch();
+  const dial = deck.show("volume");
+  const game = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneOutput: "RCA", sceneProfile: "3", loudness: "ON" } });
+  const input = deck.show("input", { column: 2 });
+  await ready(deck, dial, "-25.0 dB");
+  // Turned up a little on the amp itself since the deck last asked: what counts is how the amp is set, not what the deck shows.
+  await sleep(PAUSE);
+  sim.turnKnobTo(-22);
+  const custom = whole(sim);
+  game.keyDown();
+  await deck.until(() => sim.output === "RCA" && sim.settings.General["Input Mode"] === "SPDIF" && sim.profiles[3].Active && deck.keyState(game) === 1, 6000, "Game set and lit");
+  await deck.until(async () => (await home(deck))?.output === "Headphone", 3000, "the setup from before on record");
+  assert.deepEqual(await home(deck), {
+    output: "Headphone", input: "USB",
+    outputs: { Headphone: { level: -22 }, RCA: { profileId: "2", loudness: false } },
+    via: { sceneInput: "SPDIF", sceneOutput: "RCA", sceneProfile: "3", loudness: "ON" },
+  });
+  assert.equal(sim.volume.Headphone, -22, "the headphones were left as they were");
+  await released(deck, sim);
+
+  const [from, sentFrom] = [sim.log.length, deck.sent.length];
+  const t = game.keyDown();
+  const dark = await deck.waitFor((m) => m.context === game.context && m.event === "setState" && m.payload.state === 0, 2000, "Game dark", sentFrom);
+  assert.ok(dark.t - t < AT_ONCE, `dark after ${dark.t - t} ms`);
+  const usb = await deck.waitFor((m) => m.context === input.context && m.event === "setState" && m.payload.state === 0, 2000, "the Input key showing USB", sentFrom);
+  assert.ok(usb.t - t < AT_ONCE, "and the other keys show where it is going");
+  await deck.until(() => sim.output === "Headphone" && sim.volume.Headphone === -22, 8000, "the headphones back at -22 dB");
+  await sleep(1200);
+  const did = changes(sim, from);
+  // Quieter first, the EQ, what is the speakers' own while they are still live, input, output, and louder last.
+  assert.deepEqual(did.map((e) => e.cmd.Action), ["UpdateVolume", "UpdateVolume", "ActivateProfile", "Update", "Update", "Update", "UpdateVolume", "UpdateVolume"]);
+  assert.equal(did[3].cmd.Configuration.DSP.RCA.Loudness.Enabled, "OFF");
+  assert.equal(did[4].cmd.Configuration.General["Input Mode"], "USB");
+  assert.equal(did[5].cmd.Configuration.General["Output Mode"], "Headphone");
+  assert.equal(did[5].volume.Headphone, -40, "when they went live: no louder than headphones may come on");
+  assert.equal(sim.peak.Headphone, -22, "and then up to where they were, never above it");
+  assert.equal(whole(sim), custom, "as if the mode had never been pressed");
+  assert.equal(await home(deck), null, "nothing left to go back to");
+  assert.deepEqual([deck.keyState(game), deck.alerts(game)], [0, 0]);
+
+  // The next press sets the mode again, and the one after that goes back again.
+  game.keyDown();
+  await deck.until(() => sim.output === "RCA" && deck.keyState(game) === 1, 6000, "Game again");
+  await deck.until(async () => (await home(deck))?.output === "Headphone", 3000, "on record again");
+  game.keyDown();
+  await deck.until(() => whole(sim) === custom, 8000, "back again");
+});
+
+check("mode back: from one mode to the next it stays the setup from before any of them", async ({ sim, deck }) => {
+  sim.settings.UI["LED Mode"] = "5 MIN STANDBY";
+  await deck.launch();
+  const dial = deck.show("volume");
+  const game = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneOutput: "RCA" } });
+  const movies = deck.show(MODE, { column: 2, settings: { sceneInput: "SPDIF", sceneOutput: "RCA", loudness: "ON", led: "OFF" } });
+  const music = deck.show(MODE, { column: 3, settings: { sceneInput: "USB", sceneOutput: "Headphone", sceneProfile: "1" } });
+  await ready(deck, dial);
+  const custom = whole(sim);
+  game.keyDown();
+  await deck.until(() => sim.settings.General["Input Mode"] === "SPDIF" && deck.keyState(game) === 1, 5000, "Game");
+  await sleep(600);
+  movies.keyDown();
+  await deck.until(() => sim.settings.DSP.RCA.Loudness.Enabled === "ON" && sim.settings.UI["LED Mode"] === "OFF" && deck.keyState(movies) === 1, 5000, "Movies");
+  await sleep(600);
+  music.keyDown();
+  await deck.until(() => sim.output === "Headphone" && sim.profiles[1].Active && sim.settings.General["Input Mode"] === "USB", 6000, "Music");
+  await deck.until(() => deck.keyState(music) === 1 && deck.keyState(game) === 0 && deck.keyState(movies) === 0, 3000, "only Music lit");
+  await deck.until(async () => (await home(deck))?.via?.sceneProfile === "1", 3000, "Music on record as the last one");
+  assert.notEqual(whole(sim), custom);
+
+  music.keyDown(); // again: not back to Movies, and not to Game
+  await deck.until(() => whole(sim) === custom, 8000, "the setup from before all three").catch((err) => assert.fail(`${err.message}\n${whole(sim)}\n${custom}`));
+  assert.equal(sim.settings.UI["LED Mode"], "5 MIN STANDBY", "the LED in its own way of being on");
+  await deck.until(() => [game, movies, music].every((key) => deck.keyState(key) === 0), 3000, "all three dark");
+  assert.equal(deck.alerts(game) + deck.alerts(movies) + deck.alerts(music), 0);
+});
+
+check("mode back: a mode the amp was already set like has nothing to go back to, and is what the next one goes back to", async ({ sim, deck }) => {
+  sim.settings.General["Input Mode"] = "SPDIF"; // Game's setup, made by hand or by another program
+  await deck.launch();
+  const dial = deck.show("volume");
+  const game = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneOutput: "RCA" } });
+  const movies = deck.show(MODE, { column: 2, settings: { sceneInput: "SPDIF", sceneOutput: "RCA", loudness: "ON" } });
+  await ready(deck, dial);
+  await deck.until(() => deck.keyState(game) === 1 && deck.keyState(movies) === 0, 3000, "Game lit");
+  const gameSetup = whole(sim);
+  const from = sim.log.length;
+  game.keyDown();
+  await sleep(1500);
+  assert.deepEqual(changes(sim, from), [], "nothing to set, nothing to go back to");
+  assert.deepEqual([deck.keyState(game), deck.alerts(game), (await home(deck)) ?? null], [1, 0, null]);
+
+  movies.keyDown();
+  await deck.until(() => sim.settings.DSP.RCA.Loudness.Enabled === "ON" && deck.keyState(movies) === 1, 5000, "Movies");
+  await deck.until(async () => (await home(deck))?.outputs?.RCA?.loudness === false, 3000, "on record");
+  movies.keyDown();
+  await deck.until(() => whole(sim) === gameSetup, 6000, "Game's setup");
+  await deck.until(() => deck.keyState(game) === 1 && deck.keyState(movies) === 0, 3000, "Game lit, Movies dark");
+});
+
+check("mode back: something set by hand ends the row, and the next mode remembers the setup it is pressed from", async ({ sim, deck }) => {
+  await deck.launch();
+  const dial = deck.show("volume");
+  const game = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", crossfeed: "ON" } });
+  const movies = deck.show(MODE, { column: 2, settings: { sceneInput: "SPDIF", loudness: "ON" } });
+  const input = deck.show("input", { column: 3 });
+  await ready(deck, dial);
+  game.keyDown();
+  await deck.until(() => sim.settings.General["Input Mode"] === "SPDIF" && sim.settings.DSP.RCA.Crossfeed.Enabled === "ON" && deck.keyState(game) === 1, 5000, "Game");
+  await sleep(600);
+  input.keyDown(); // by hand: Game is no longer in use, and this is a setup of the user's own
+  await deck.until(() => sim.settings.General["Input Mode"] === "USB" && deck.keyState(game) === 0, 4000, "USB by hand");
+  await sleep(600);
+  const own = whole(sim);
+  movies.keyDown();
+  await deck.until(() => sim.settings.DSP.RCA.Loudness.Enabled === "ON" && deck.keyState(movies) === 1, 5000, "Movies");
+  await deck.until(async () => (await home(deck))?.via?.loudness === "ON", 3000, "on record");
+  assert.equal((await home(deck)).outputs.RCA.crossfeed, undefined, "what Game had found is no longer in it");
+  movies.keyDown();
+  await deck.until(() => whole(sim) === own, 6000, "the setup made by hand");
+  assert.equal(sim.settings.DSP.RCA.Crossfeed.Enabled, "ON");
+});
+
+check("mode back: what is remembered survives a restart and an update of the plugin", async ({ sim, deck }) => {
+  await deck.launch();
+  const dial = deck.show("volume");
+  let game = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneOutput: "Headphone" } });
+  await ready(deck, dial);
+  const custom = whole(sim);
+  game.keyDown();
+  await deck.until(() => sim.output === "Headphone" && sim.settings.General["Input Mode"] === "SPDIF" && deck.keyState(game) === 1, 6000, "Game");
+  await deck.until(() => deck.globalSettings.state?.home?.output === "RCA", 3000, "the setup from before in the app's settings too");
+  await deck.reinstall(); // the plugin's folder is new; the app has kept its settings for the plugin
+  assert.equal(await json(deck, "state.json"), null);
+  await deck.launch();
+  game = deck.show(MODE, { column: 1, context: "game-updated", settings: { title: "Renamed since", symbol: "game", sceneInput: "SPDIF", sceneOutput: "Headphone" } });
+  await deck.until(() => deck.keyState(game) === 1, 6000, "Game lit after the update");
+  await sleep(800);
+  game.keyDown();
+  await deck.until(() => whole(sim) === custom, 8000, "the setup from before the update");
+});
+
+check("mode back: a mode that is only a level is lit at that level, and a second press goes back to the level before", async ({ sim, deck }) => {
+  await deck.launch();
+  const dial = deck.show("volume");
+  const quiet = deck.show(MODE, { column: 1, settings: { sceneVolume: "-52" } });
+  await ready(deck, dial);
+  assert.equal(deck.keyState(quiet), 0);
+  quiet.keyDown();
+  await deck.until(() => sim.volume.RCA === -52 && deck.keyState(quiet) === 1, 6000, "-52 dB and lit");
+  await sleep(600);
+  const from = sim.log.length;
+  quiet.keyDown();
+  await deck.until(() => sim.volume.RCA === -30 && deck.keyState(quiet) === 0, 6000, "-30 dB again, and dark");
+  assert.deepEqual(changes(sim, from).map((e) => e.cmd.Delta), [10, 10, 2], "up in steps");
+
+  // Turned by hand it is no longer in use: the next press sets it, from a setup of the user's own.
+  quiet.keyDown();
+  await deck.until(() => sim.volume.RCA === -52 && deck.keyState(quiet) === 1, 6000, "-52 dB");
+  await sleep(600);
+  dial.rotate(4);
+  await deck.until(() => sim.volume.RCA === -48 && deck.keyState(quiet) === 0, 4000, "-48 dB by hand, and dark");
+  await sleep(1300);
+  quiet.keyDown();
+  await deck.until(() => sim.volume.RCA === -52 && deck.keyState(quiet) === 1, 6000, "-52 dB again");
+  await sleep(600);
+  quiet.keyDown();
+  await deck.until(() => sim.volume.RCA === -48, 6000, "back to the -48 dB set by hand");
+
+  // The same when it was the amp's own knob, which the deck has not heard of: the amp is asked before the press is decided.
+  await sleep(800);
+  quiet.keyDown();
+  await deck.until(() => sim.volume.RCA === -52 && deck.keyState(quiet) === 1, 6000, "-52 dB once more");
+  await sleep(PAUSE);
+  sim.turnKnobTo(-45);
+  quiet.keyDown();
+  await deck.until(() => sim.volume.RCA === -52, 6000, "-52 dB: it was not at its level any more, so the press set it");
+  await sleep(800);
+  quiet.keyDown();
+  await deck.until(() => sim.volume.RCA === -45, 6000, "back to the -45 dB of the knob");
+});
+
+check("mode back: the output that is being listened to is not turned up to a level from modes ago", async ({ sim, deck }) => {
+  sim.settings.General["Output Mode"] = "Headphone";
+  sim.volume.Headphone = -25; // the user's own setup
+  await deck.launch();
+  const dial = deck.show("volume");
+  const game = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneOutput: "RCA" } });
+  const music = deck.show(MODE, { column: 2, settings: { sceneOutput: "Headphone", crossfeed: "ON" } });
+  await ready(deck, dial, "-25.0 dB");
+  game.keyDown();
+  await deck.until(() => sim.output === "RCA" && deck.keyState(game) === 1, 6000, "Game");
+  await sleep(600);
+  music.keyDown();
+  await deck.until(() => sim.output === "Headphone" && sim.settings.DSP.Headphone.Crossfeed.Enabled === "ON" && deck.keyState(music) === 1, 6000, "Music");
+  assert.equal(sim.volume.Headphone, -40, "they came on quietly");
+  await sleep(800);
+  dial.rotate(5); // and were turned to taste
+  await deck.until(() => sim.volume.Headphone === -35, 4000, "-35 dB by the dial");
+  await sleep(1300);
+  const from = sim.log.length;
+  music.keyDown(); // back: the headphones stay live
+  await deck.until(() => sim.settings.General["Input Mode"] === "USB" && sim.settings.DSP.Headphone.Crossfeed.Enabled === "OFF" && deck.keyState(music) === 0, 6000, "the setup from before");
+  await sleep(1200);
+  assert.equal(sim.volume.Headphone, -35, "not the -25 of before the modes: that is ten decibels up, in the ears, on one press");
+  assert.deepEqual(changes(sim, from).filter((e) => e.cmd.Action === "UpdateVolume"), []);
+  assert.equal(await home(deck), null);
+});
+
+check("mode back: an output that comes back is turned up to where it is set now, and never above where it was before the modes", async ({ sim, deck }) => {
+  sim.settings.General["Output Mode"] = "Headphone";
+  sim.volume.Headphone = -25;
+  await deck.launch();
+  const dial = deck.show("volume");
+  const game = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneOutput: "RCA" } });
+  const music = deck.show(MODE, { column: 2, settings: { sceneOutput: "Headphone", crossfeed: "ON" } });
+  await ready(deck, dial, "-25.0 dB");
+  const press = async (key, output) => {
+    key.keyDown();
+    await deck.until(() => sim.output === output && deck.keyState(key) === 1, 6000, `${output} live and the key lit`);
+    await sleep(800);
+  };
+  const whenLive = (from) => changes(sim, from).find((e) => e.cmd.Configuration?.General?.["Output Mode"] === "Headphone").volume.Headphone;
+  const raised = (from) => changes(sim, from).filter((e) => e.cmd.Action === "UpdateVolume" && e.cmd.Delta > 0).map((e) => e.volume.Headphone);
+
+  // Quieter now than before the modes: other headphones, say, since the morning.
+  await press(game, "RCA");
+  await press(music, "Headphone");
+  dial.rotate(5);
+  await deck.until(() => sim.volume.Headphone === -35, 4000, "-35 dB by the dial");
+  await sleep(1300);
+  await press(game, "RCA");
+  let from = sim.log.length;
+  game.keyDown(); // back to the headphones
+  await deck.until(() => sim.output === "Headphone" && sim.volume.Headphone === -35 && deck.keyState(game) === 0, 8000, "the headphones at -35 dB");
+  await sleep(1200);
+  assert.equal(whenLive(from), -40, "when they went live");
+  assert.deepEqual(raised(from), [-35], "up again to where they were set, not to the -25 of the morning");
+  assert.equal(sim.settings.General["Input Mode"], "USB");
+
+  // Louder now than before the modes (here by the amp's own knob): it comes back no louder than it was then.
+  await press(game, "RCA"); // remembered from here: the headphones at -35
+  await press(music, "Headphone");
+  sim.turnKnobTo(-20);
+  await sleep(PAUSE);
+  await press(game, "RCA");
+  from = sim.log.length;
+  game.keyDown();
+  await deck.until(() => sim.output === "Headphone" && sim.volume.Headphone === -35 && deck.keyState(game) === 0, 8000, "the headphones at -35 dB again");
+  await sleep(1200);
+  assert.equal(whenLive(from), -40);
+  assert.deepEqual(raised(from), [-35]);
+
+  // Before the modes it was quieter than an output may come on at: then that is where it comes on.
+  sim.turnKnobTo(-45);
+  await sleep(PAUSE);
+  await press(game, "RCA"); // remembered from here: the headphones at -45
+  await press(music, "Headphone");
+  sim.turnKnobTo(-37);
+  await sleep(PAUSE);
+  await press(game, "RCA");
+  from = sim.log.length;
+  game.keyDown();
+  await deck.until(() => sim.output === "Headphone" && sim.volume.Headphone === -45 && deck.keyState(game) === 0, 8000, "the headphones at -45 dB");
+  await sleep(1200);
+  assert.equal(whenLive(from), -45);
+  assert.deepEqual(raised(from), []);
+});
+
+check("mode back: a level of the last mode is taken back, and one of a mode before it is not", async ({ sim, deck }) => {
+  await deck.launch(); // the speakers at -30
+  const dial = deck.show("volume");
+  const loud = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneVolume: "-20" } });
+  const quiet = deck.show(MODE, { column: 2, settings: { sceneInput: "SPDIF", sceneVolume: "-50" } });
+  const desk = deck.show(MODE, { column: 3, settings: { sceneInput: "SPDIF", led: "OFF" } });
+  await ready(deck, dial);
+  loud.keyDown();
+  await deck.until(() => sim.volume.RCA === -20 && deck.keyState(loud) === 1, 6000, "Loud");
+  await deck.until(() => deck.keyState(quiet) === 1, 2000, "Quiet lit along with it: the level does not count for that");
+  await sleep(800);
+  quiet.keyDown(); // lit, but with its level still to set: this sets it, and does not go back
+  await deck.until(() => sim.volume.RCA === -50, 6000, "-50 dB");
+  await deck.until(async () => (await home(deck))?.own?.level === -20, 3000, "on record: Quiet put its level in place of -20 dB");
+  assert.equal(sim.settings.General["Input Mode"], "SPDIF");
+  let from = sim.log.length;
+  quiet.keyDown(); // back: Quiet's level is taken back, as far as the level from before the modes
+  await deck.until(() => sim.volume.RCA === -30 && sim.settings.General["Input Mode"] === "USB" && deck.keyState(quiet) === 0, 8000, "-30 dB and USB");
+  await sleep(1000);
+  assert.ok(changes(sim, from).every((e) => e.volume.RCA <= -30), "not to the -20 dB that Loud had made of it");
+
+  // A mode set after Quiet has no level of its own to take back, so the level stays as it is heard.
+  quiet.keyDown();
+  await deck.until(() => sim.volume.RCA === -50 && deck.keyState(quiet) === 1, 6000, "-50 dB again");
+  await sleep(800);
+  desk.keyDown();
+  await deck.until(() => sim.settings.UI["LED Mode"] === "OFF" && deck.keyState(desk) === 1, 6000, "Desk");
+  await deck.until(async () => (await home(deck))?.led === true && (await home(deck)).own === undefined, 3000, "on record, without a level of Desk's own");
+  from = sim.log.length;
+  desk.keyDown();
+  await deck.until(() => sim.settings.UI["LED Mode"] === "ON" && sim.settings.General["Input Mode"] === "USB" && deck.keyState(desk) === 0, 6000, "the LED on and USB");
+  await sleep(1000);
+  assert.equal(sim.volume.RCA, -50);
+  assert.deepEqual(changes(sim, from).filter((e) => e.cmd.Action === "UpdateVolume"), []);
+});
+
+check("mode back: nothing is turned up above the dial's ceiling", async ({ sim, deck }) => {
+  sim.settings.General["Output Mode"] = "Headphone";
+  sim.volume.Headphone = -4; // by the amp's own knob, above the ceiling the dial has been given
+  await deck.launch();
+  const dial = deck.show("volume", { settings: { maxVolume: "-10" } });
+  const quiet = deck.show(MODE, { column: 1, settings: { sceneVolume: "-50" } });
+  const game = deck.show(MODE, { column: 2, settings: { sceneOutput: "RCA" } });
+  await ready(deck, dial, "-4.0 dB");
+  const raised = (from) => changes(sim, from).filter((e) => e.cmd.Action === "UpdateVolume" && e.cmd.Delta > 0).map((e) => e.volume.Headphone);
+
+  // A level of the mode's own, taken back.
+  quiet.keyDown();
+  await deck.until(() => sim.volume.Headphone === -50 && deck.keyState(quiet) === 1, 6000, "-50 dB");
+  await sleep(800);
+  let from = sim.log.length;
+  quiet.keyDown();
+  await deck.until(() => sim.volume.Headphone === -10 && deck.keyState(quiet) === 0, 8000, "-10 dB").catch((err) => assert.fail(`${err.message}; at ${sim.volume.Headphone} dB`));
+  await sleep(1000);
+  assert.ok(raised(from).every((level) => level <= -10), `up by way of ${raised(from).join(", ")}`);
+
+  // An output that comes back.
+  sim.turnKnobTo(-4);
+  await sleep(PAUSE);
+  game.keyDown();
+  await deck.until(() => sim.output === "RCA" && deck.keyState(game) === 1, 6000, "the speakers");
+  await sleep(800);
+  from = sim.log.length;
+  game.keyDown();
+  await deck.until(() => sim.output === "Headphone" && sim.volume.Headphone === -10 && deck.keyState(game) === 0, 8000, "the headphones at -10 dB").catch((err) => assert.fail(`${err.message}; at ${sim.volume.Headphone} dB`));
+  await sleep(1000);
+  assert.ok(raised(from).every((level) => level <= -10), `up by way of ${raised(from).join(", ")}`);
+});
+
+check("mode back: on the way back the output that is not live is only ever turned down", async ({ sim, deck }) => {
+  await deck.launch(); // speakers at -30, headphones at -40
+  const dial = deck.show("volume");
+  const night = deck.show(MODE, { column: 1, settings: { sceneOutput: "Headphone", sceneVolume: "-45", led: "OFF" } });
+  await ready(deck, dial);
+  night.keyDown();
+  await deck.until(() => sim.output === "Headphone" && sim.volume.Headphone === -45 && deck.keyState(night) === 1, 6000, "Night");
+  await sleep(800);
+  dial.rotate(3);
+  await deck.until(() => sim.volume.Headphone === -42, 4000, "-42 dB by the dial");
+  await sleep(1300);
+  assert.equal(deck.keyState(night), 1, "the level is the dial's business");
+  night.keyDown();
+  await deck.until(() => sim.output === "RCA" && sim.settings.UI["LED Mode"] === "ON" && deck.keyState(night) === 0, 6000, "the speakers again");
+  await sleep(1200);
+  assert.deepEqual(sim.volume, { Headphone: -42, RCA: -30 }, "the headphones are quieter than they were before the mode, and not live: left alone");
+});
+
+check("mode back: a profile that is gone stops the way back before anything is switched, and nothing is forgotten", async ({ sim, deck }) => {
+  await deck.launch();
+  const dial = deck.show("volume");
+  const desk = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneProfile: "3" } });
+  await ready(deck, dial);
+  desk.keyDown();
+  await deck.until(() => sim.profiles[3].Active && sim.settings.General["Input Mode"] === "SPDIF" && deck.keyState(desk) === 1, 6000, "Desk");
+  await deck.until(async () => (await home(deck))?.outputs?.RCA?.profileId === "2", 3000, "on record");
+  sim.profiles.splice(2, 1); // deleted in JDS Labs' app while the mode was on
+  const from = sim.log.length;
+  desk.keyDown();
+  await deck.until(() => deck.alerts(desk) === 1, 6000, "the warning");
+  await sleep(600);
+  assert.deepEqual(changes(sim, from).filter((e) => e.cmd.Action !== "ActivateProfile"), [], "nothing was switched");
+  assert.equal(sim.settings.General["Input Mode"], "SPDIF");
+  assert.equal((await home(deck))?.outputs?.RCA?.profileId, "2", "still on record");
+});
+
+check("mode back: a step of a Multi Action sets its mode every time, and the key on the deck still leads back", async ({ sim, deck }) => {
+  await deck.launch();
+  const dial = deck.show("volume");
+  const settings = { sceneInput: "SPDIF", sceneOutput: "Headphone", loudness: "ON" };
+  const step = deck.show(MODE, { isInMultiAction: true, column: 1, settings });
+  const key = deck.show(MODE, { column: 2, settings });
+  await ready(deck, dial);
+  const custom = whole(sim);
+  step.keyDown({ userDesiredState: 0 });
+  await deck.until(() => sim.output === "Headphone" && sim.settings.DSP.Headphone.Loudness.Enabled === "ON" && deck.keyState(key) === 1, 6000, "the mode");
+  await deck.until(async () => (await home(deck))?.output === "RCA", 3000, "on record");
+  await sleep(600);
+  const set = whole(sim);
+  for (const state of [0, 1]) {
+    const from = sim.log.length;
+    step.keyDown({ userDesiredState: state }); // the same Multi Action again: the mode is set already, and stays
+    await sleep(1500);
+    assert.deepEqual(changes(sim, from), [], "nothing to do");
+    assert.equal(whole(sim), set);
+  }
+  assert.equal((await home(deck))?.output, "RCA", "and what there is to go back to is kept");
+  assert.deepEqual(step.sent().filter((m) => ["setState", "setTitle", "setImage"].includes(m.event)), [], "the state picked in the app is not painted over");
+  key.keyDown(); // the key itself
+  await deck.until(() => whole(sim) === custom, 8000, "the setup from before");
+});
+
+check("mode back: firmware that takes a group at a time gets input and output both set, and both put back", async ({ sim, deck }) => {
+  await writeFile(path.join(deck.pluginDir, "capabilities.json"), JSON.stringify({ schema: 2, firmware: sim.firmware, testedAt: "before", steps: [{ name: "before", ok: true }], caps: { partialUpdates: false, valueForm: "bare", audition: true } }));
+  await deck.launch();
+  const dial = deck.show("volume");
+  const game = deck.show(MODE, { column: 1, settings: { sceneInput: "SPDIF", sceneOutput: "Headphone" } });
+  await ready(deck, dial);
+  const custom = whole(sim);
+  game.keyDown();
+  await deck.until(() => sim.output === "Headphone" && deck.keyState(game) === 1, 6000, "the headphones");
+  await sleep(1200);
+  assert.equal(sim.settings.General["Input Mode"], "SPDIF", "the write of the output did not take the input back");
+  game.keyDown();
+  await deck.until(() => sim.output === "RCA", 6000, "the speakers again");
+  await sleep(1200);
+  assert.equal(whole(sim), custom);
+});
+
 // ---- Runner ----------------------------------------------------------------------
 
 async function runOne({ name, run, options }) {

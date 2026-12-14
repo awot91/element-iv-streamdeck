@@ -71,11 +71,37 @@ Two copies need a rule for which one counts. Each carries a count of the changes
 
 The app's settings are also one object shared with the settings panels, and a panel writes back all of it as it last saw it, the plugin's entry included. The plugin is the only one that ever changes that entry. So when it is handed a count lower than its own, it writes its copy again. It is the version number of optimistic locking, with the roles simpler than usual: nobody is refused, the owner repairs.
 
+### 8. A second press of a Mode key goes back, to one remembered setup
+
+A mode could be set and never left: the only way out was another mode. Now a press of a lit Mode key puts the amp back the way it was before modes were picked.
+
+*One setup, not a row of them.* After Game, then Movies, then Music, a second press of Music goes to the setup from before Game, not to Movies. Stepping back through the modes one at a time was considered and turned down: what the second press is for is "what I had", and that is one thing.
+
+*Only what modes changed is kept* (`bin/home.js`). A mode pressed from a setup of the user's own starts a record; each further mode adds what it changes, and what is in the record already stays, because it is older and so it is from before. An empty record is not kept: a mode the amp was already set like has nothing to go back to. What a mode changed is found by comparing everything a mode can change before and after it, not by reading the key's settings. An EQ profile can bring its own loudness and crossfeed along, and those are put back too. One thing is recorded that did not change: the level of the output that was left, because that is the loudest it may be when it comes back.
+
+*The record is good while the last mode is still in use.* It holds that mode's settings (`via`), so "is there a way back" is asked the way "is the key lit" is, and it has the same answer after a restart, after the key has been moved or renamed, and when a second key sets the same things. Anything set by hand that takes the last mode out of use ends it, and the next mode starts a record from where the amp is then. The dial does not, because the level does not count for a key being lit.
+
+*The amp is asked before the press is decided*, inside the operation, with readings no older than a key press allows. What the deck shows can be behind the amp's own knob. The key changes at once all the same (decision 4): the claims are placed on a guess from the last readings, and replaced if the fresh readings say otherwise.
+
+*Back in the order a mode is set in:* quieter first; the EQ profiles, the one step the amp can refuse, before anything is switched; loudness and crossfeed of the output that is left while it is still live, through their keys' own code; input; output; the other switches and the LED; louder last. A refusal on the way leaves the record as it was.
+
+*The levels in the record are limits, not goals.* Everything else is simply put back, but the record can be many modes old, and a level is the one setting that can startle. A whole day of going from mode to mode, other headphones since the morning, and then a press that takes the output being listened to back up to the morning's level: that must not happen. So no output is left louder than it was before the modes, and one is turned up in two cases only. An output that comes back has been turned down to the level an output may come on at, and is turned up again to where it was set a moment ago; that undoes the plugin's own step and nothing else. And if the mode that was set last put a level of its own in place of another (kept apart in the record as `own`, and replaced by every further mode), that one is brought back: taking back *Night at −45 dB* is what the second press of Night asks for, which cannot be said of a level from three modes ago. Neither goes above the ceiling of the dial. The output that is not live at the end is only ever turned down.
+
+*A press goes back only when it would find nothing to set.* The level does not count for a key being lit, so Day at −25 dB and Night at −45 dB are lit together, and a press of Night while Day is set has to turn the volume down. A lit mode with a level therefore leads back only while the output is at that level. The exception is the mode that was set last: where its level has been turned to since is the dial's business, and its second press goes back from wherever that is (`leadsBack` in `bin/home.js`).
+
+*It is one more thing that outlives an update* (decision 7): the record goes into `state.json` and into the app's settings for the plugin.
+
+*Not in a Multi Action.* A Mode step there sets its mode every time. A step that went back on every second run would make the same Multi Action do two different things.
+
+*What it does not cover.* A mode that fails half-way (the cable pulled between two of its steps) leaves the amp between two setups, and nothing is recorded for it. The next press of the key completes the mode and remembers the setup it starts from then, so what the failed press had already changed is not gone back to. A way back that fails before anything was switched keeps its record, and the next press tries again. One that fails later leaves the mode out of use, so the next press sets the mode again, from where the amp is then.
+
+Two things followed from it. A mode that is nothing but a level had no state to be lit by and was never lit; it is now in use while the live output is at its level, which is also what tells a second press from a first. And writing the way back showed a fault in the way there: input and output are in the same group of settings, and firmware that resets what a write leaves out is sent the whole group as it was read. Two such writes from one reading, and the second takes back the first, so a mode with both ended on the old input. The group is read again in between (`reread`), on that firmware only.
+
 ## How it is tested
 
 There is no amp in a test run, so the tests build one. `test/rig/` starts the **real plugin process** with the real Stream Deck SDK and puts it between a mock of the Stream Deck app (a WebSocket server that plays events and records what the plugin draws) and a simulated Element IV that frames, buffers and answers like the firmware. Only the operating system's serial driver is replaced; the stream class above it is the original, because that is where the "callback that never comes" lives.
 
-- **`e2e.mjs`**: some seventy checks, one situation each, down to "the headphones were at −45 dB *at the moment* the output was switched".
+- **`e2e.mjs`**: some eighty checks, one situation each, down to "the headphones were at −45 dB *at the moment* the output was switched".
 - **`soak.mjs`**: random use and random trouble. After every command it checks the rules that may never be broken (no step above the ceiling, headphones never go live above −40 dB), and after every round that the deck shows what the amp has. To see whether it can fail at all, it was run against deliberately broken copies of the plugin.
 
 Every push to GitHub runs all of it but the soak test, on Linux and on Windows. Windows matters: it is where the plugin lives, and until 1.9 the tests had only ever run on Linux.

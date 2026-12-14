@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Amp, isMuteOffset } from "../com.awot.element-iv.sdPlugin/bin/amp.js";
+import { addChanges, inUse, isAlive, isEmptyHome, leadsBack, setsOnlyALevel } from "../com.awot.element-iv.sdPlugin/bin/home.js";
 import { FlightRecorder } from "../com.awot.element-iv.sdPlugin/bin/recorder.js";
 import { Store } from "../com.awot.element-iv.sdPlugin/bin/store.js";
 import { nextStep, parseTarget, preview } from "../com.awot.element-iv.sdPlugin/bin/volume.js";
@@ -176,6 +177,115 @@ const quiet = { debug() {}, info() {}, warn() {}, error() {} };
     Date.now = clock;
   }
   console.log("ok  amp: a port that closes in the millisecond of the last answer still counts as gone");
+}
+
+// ---- home.js -----------------------------------------------------------------------
+{
+  // The user's own setup: headphones on USB, the speakers waiting at -20 with loudness on.
+  const desk = {
+    output: "Headphone", input: "USB", led: true,
+    outputs: { Headphone: { profileId: "1", level: -25, loudness: false, crossfeed: false }, RCA: { profileId: "3", level: -20, loudness: true, crossfeed: false } },
+  };
+  const change = (setup, top = {}, perOutput = {}) => ({ ...setup, ...top, outputs: Object.fromEntries(Object.entries(setup.outputs).map(([o, v]) => [o, { ...v, ...(perOutput[o] ?? {}) }])) });
+  const parts = (p = {}) => ({ input: null, output: null, profileId: null, target: null, switches: [], ...p });
+  const game = parts({ input: "SPDIF", output: "RCA" });
+  const partsOf = (via) => via; // here a mode is remembered as its parts
+
+  // What a mode changed is remembered, and nothing else.
+  const atGame = change(desk, { output: "RCA", input: "SPDIF" });
+  const one = addChanges(null, desk, atGame, game);
+  assert.deepEqual(one, { output: "Headphone", input: "USB", outputs: { Headphone: { level: -25 }, RCA: {} }, via: game }, "the output that was left keeps its level, though it did not change");
+  assert.equal(isEmptyHome(one), false);
+
+  // Of several modes in a row the earliest value is the one from before.
+  const atMovies = change(atGame, { led: false }, { RCA: { loudness: false, level: -35 } });
+  const atMusic = change(atMovies, { output: "Headphone", input: "USB" }, { Headphone: { profileId: "0", level: -40, crossfeed: true } });
+  const music = parts({ input: "USB", output: "Headphone", profileId: "0" });
+  const three = addChanges(addChanges(one, atGame, atMovies, parts({ switches: [{ name: "led", on: false }] })), atMovies, atMusic, music);
+  assert.deepEqual(three, {
+    output: "Headphone", input: "USB", led: true,
+    outputs: { Headphone: { profileId: "1", level: -25, crossfeed: false }, RCA: { level: -20, loudness: true } },
+    via: music,
+  }, "not the speakers and the optical input that Music found, and -25, not the -40 of the mode before");
+
+  // A level nobody has asked the amp for is not remembered; an output without an active profile has none to go back to.
+  const unknown = change(desk, {}, { Headphone: { level: null } });
+  assert.equal(addChanges(null, unknown, change(unknown, { output: "RCA" }), game).outputs.Headphone.level, undefined);
+  assert.equal(addChanges(null, desk, unknown, game).outputs.Headphone.level, undefined);
+  const bare = change(desk, {}, { RCA: { profileId: null } });
+  assert.equal(isEmptyHome(addChanges(null, bare, change(bare, {}, { RCA: { profileId: "3" } }), parts({ profileId: "3" }))), true);
+  assert.equal(isEmptyHome(addChanges(null, desk, desk, game)), true, "a mode that changed nothing leaves nothing to go back to");
+  assert.deepEqual([null, undefined, {}, { outputs: {} }, { via: game, outputs: { RCA: {} } }].map(isEmptyHome), [true, true, true, true, true]);
+
+  // It leads back only while the amp is as the last mode left it.
+  assert.equal(isAlive(one, atGame, partsOf), true);
+  assert.equal(isAlive(one, change(atGame, {}, { RCA: { level: -31, loudness: false } }), partsOf), true, "nothing the mode sets");
+  assert.equal(isAlive(one, change(atGame, { input: "USB" }), partsOf), false, "set by hand since");
+  assert.equal(isAlive({ ...one, via: undefined }, atGame, partsOf), false, "without the mode it came from, no telling");
+  assert.equal(isAlive(addChanges(null, desk, desk, game), atGame, partsOf), false);
+
+  // Which modes are in use.
+  assert.equal(inUse(game, atGame), true);
+  assert.equal(inUse(game, desk), false);
+  assert.equal(inUse(parts(), desk), false, "a mode that sets nothing is never in use");
+  assert.equal(inUse(game, { ...atGame, output: undefined }), false, "nothing read yet");
+  assert.equal(inUse(parts({ profileId: 3 }), desk), true, "the speakers' own profile, whichever output is live; a number or text");
+  assert.equal(inUse(parts({ profileId: "0" }), desk), false);
+  const night = parts({ output: "Headphone", target: -45, switches: [{ name: "loudness", on: true }, { name: "led", on: false }] });
+  const atNight = change(desk, { led: false }, { Headphone: { loudness: true, level: -30 } });
+  assert.equal(inUse(night, atNight), true, "the level does not count");
+  assert.equal(inUse(night, change(atNight, { led: true })), false);
+  assert.equal(inUse(parts({ switches: [{ name: "loudness", on: true }] }), desk), false, "loudness of the live output: the headphones'");
+  assert.equal(inUse(parts({ output: "RCA", switches: [{ name: "loudness", on: true }] }), change(desk, { output: "RCA" })), true);
+  // A mode that is only a level is in use at that level, on the output that is live.
+  const quiet52 = parts({ target: -52 });
+  assert.equal(setsOnlyALevel(quiet52), true);
+  assert.equal(setsOnlyALevel(night), false);
+  assert.deepEqual([-52, -51.5, null].map((level) => inUse(quiet52, change(desk, {}, { Headphone: { level } }))), [true, false, false]);
+  assert.equal(inUse(quiet52, change(desk, {}, { RCA: { level: -52 } })), false, "the speakers are not live");
+  console.log("ok  home: what modes changed is remembered from before the first of them, and leads back until something is set by hand");
+
+  // The level that the last mode put its own in place of is kept apart, and only for that mode.
+  const nightOn = parts({ target: -45, switches: [{ name: "led", on: false }] });
+  const atQuiet = change(desk, { led: false }, { Headphone: { level: -45 } });
+  const first = addChanges(null, desk, atQuiet, nightOn, true);
+  assert.deepEqual(first.own, { output: "Headphone", level: -25 });
+  assert.equal(first.outputs.Headphone.level, -25, "and among what was changed, like everything else");
+  const optical = parts({ input: "SPDIF" });
+  const second = addChanges(first, atQuiet, change(atQuiet, { input: "SPDIF" }), optical);
+  assert.equal(second.own, undefined, "the next mode has no level: gone");
+  assert.equal(second.outputs.Headphone.level, -25, "the rest stays");
+  assert.equal(addChanges(null, atQuiet, change(atQuiet, { led: true }), nightOn, true).own, undefined, "it found the output at its level");
+  const onSpeakers = change(desk, { output: "RCA" });
+  assert.equal(addChanges(null, onSpeakers, change(desk, {}, { Headphone: { level: -40 } }), parts({ output: "Headphone" })).own, undefined, "turned down because they came on, by a mode without a level");
+  assert.deepEqual(addChanges(null, desk, change(onSpeakers, {}, { RCA: { level: -30 } }), parts({ output: "RCA", target: -30 }), true).own, { output: "RCA", level: -20 }, "it is for the output the mode ends on");
+  assert.equal(addChanges(null, unknown, change(desk, {}, { Headphone: { level: -45 } }), nightOn, true).own, undefined, "a level nobody had asked for");
+
+  // A press leads back only when it would find nothing to set.
+  const day = parts({ output: "RCA", target: -25 });
+  const dark = parts({ output: "RCA", target: -45 });
+  const plain = parts({ output: "RCA" });
+  const atDay = change(desk, { output: "RCA" }, { RCA: { level: -25 } });
+  const fromDay = addChanges(null, change(desk, { output: "RCA" }), atDay, { ...day }, true);
+  assert.equal(inUse(day, atDay) && inUse(dark, atDay) && inUse(plain, atDay), true, "all three lit: the level does not count for that");
+  assert.equal(leadsBack(day, fromDay, atDay, partsOf), true);
+  assert.equal(leadsBack(dark, fromDay, atDay, partsOf), false, "it has its level to set");
+  assert.equal(leadsBack(plain, fromDay, atDay, partsOf), true, "it has nothing to set");
+  const turned = change(atDay, {}, { RCA: { level: -31.5 } });
+  assert.equal(leadsBack(day, fromDay, turned, partsOf), true, "the mode set last leads back from wherever the dial is");
+  assert.equal(leadsBack(dark, fromDay, turned, partsOf), false);
+  assert.equal(leadsBack(dark, fromDay, change(atDay, {}, { RCA: { level: -45 } }), partsOf), true, "at its level it has nothing to set either");
+  assert.equal(leadsBack(dark, fromDay, change(atDay, {}, { RCA: { level: null } }), partsOf), false, "a level nobody has asked for is not at any level");
+  assert.equal(leadsBack(day, null, atDay, partsOf), false, "nothing to go back to");
+  assert.equal(leadsBack(day, fromDay, desk, partsOf), false, "not in use");
+  // The same mode on another key, with its switches in another order, is the mode that was set last.
+  const two = parts({ target: -40, switches: [{ name: "loudness", on: true }, { name: "led", on: false }] });
+  const twoAgain = parts({ target: -40, switches: [{ name: "led", on: false }, { name: "loudness", on: true }] });
+  const atTwo = change(desk, { led: false }, { Headphone: { loudness: true, level: -40 } });
+  const fromTwo = addChanges(null, desk, atTwo, two, true);
+  assert.equal(leadsBack(twoAgain, fromTwo, change(atTwo, {}, { Headphone: { level: -33 } }), partsOf), true);
+  assert.equal(leadsBack({ ...twoAgain, target: -41 }, fromTwo, change(atTwo, {}, { Headphone: { level: -33 } }), partsOf), false, "another level: another mode");
+  console.log("ok  home: the last mode's own level is kept apart, and a press leads back only when it would find nothing to set");
 }
 
 console.log("\nall unit checks passed");

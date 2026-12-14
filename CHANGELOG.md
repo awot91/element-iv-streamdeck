@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.10.0
+
+- **A second press of a lit Mode key goes back.** When a Mode key is pressed, the plugin now remembers how the amp was set just before: output, input, EQ profile, loudness, crossfeed and the LED, as far as the mode changes them. Pressing the key again while it is lit puts that back. Until now a mode could only be left by pressing another one.
+  - Going from one mode to the next does not replace what is remembered. After *Game*, then *Movies*, then *Music*, a second press of *Music* goes straight back to the setup from before *Game*.
+  - A mode the amp was already set like has nothing to go back to. If the amp was in *Game*'s setup and you press *Movies*, a second press of *Movies* goes back to *Game*'s setup.
+  - Setting something by hand that the last mode set (the input, say) ends it: the key goes dark, and the next mode remembers the setup it is pressed from. The dial can be turned freely.
+  - **The volume is handled with more care than the rest**, because what is remembered can be many modes old. Going back leaves no output louder than it was before the modes, and it turns one up in two cases only. Headphones that come back come on at −40 dB or lower, as with any switch to them, and are then turned up again to where they were set. And if the mode you go back from had put its own volume in place of yours (*Night* at −45 dB), yours is brought back. Neither goes above the dial's ceiling. Otherwise the volume you are listening at stays as it is.
+  - The way back has the safe order of the way there: quieter first, the EQ before anything is switched, louder last.
+  - Two Mode keys that differ only in their volume are lit at the same time. A press of the one whose volume is not set yet sets it. A lit key goes back only when there is nothing left for it to set.
+  - If an EQ profile to go back to has been deleted, the key warns, nothing is switched, and what is remembered is kept.
+  - What is remembered is kept across restarts and updates of the plugin.
+  - In a Multi Action a Mode step sets its mode every time, as before.
+- **A Mode key that sets nothing but a level lights up** while the live output is at that level. Until now such a key was never lit.
+- **Fixed: a mode with both an input and an output could end on the old input.** This was on firmware that has to be sent a whole group of settings at a time (the self-test finds out which kind an amp has): the write of the output took back the write of the input.
+
 ## 1.9.3
 
 - **A volume step can no longer go out twice after a lost answer.** To tell an answer that never came from one that was spent on an earlier command, the plugin compared times to the millisecond. If the answer before a volume step arrived in the very millisecond the step was sent, and the step's own answer was then lost, the step was sent a second time. Answers are counted now. A step without an answer is never repeated: the level is read to see whether it ran.

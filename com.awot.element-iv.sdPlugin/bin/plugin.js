@@ -24,6 +24,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Amp, FRESH_MS, MUTE_OFFSET_DB, isMuteOffset } from "./amp.js";
 import { DEFAULT_IDLE_CLOSE_MS, ElementIV, LOW_GAIN_MAX_DB, MAX_VOLUME_DB, PRODUCT } from "./device.js";
+import { OUTPUTS, addChanges, inUse, isAlive, isEmptyHome, leadsBack, setsOnlyALevel } from "./home.js";
 import { followsApp, keyImageFor } from "./key-image.js";
 import { FlightRecorder } from "./recorder.js";
 import { runSelfTest } from "./selftest.js";
@@ -190,9 +191,9 @@ async function writeSetting(cfg, settingPath, value, { temporary = false } = {})
  * Turns an output that is not live yet down to `cap` if it is above it, so that nothing is
  * heard at the old level. Throws when that does not work; then nothing may be switched.
  */
-async function lowerBeforeSwitch(mode, cap) {
+async function lowerBeforeSwitch(mode, cap, known) {
   if (cap === null) return;
-  const level = await amp.readVolume(mode);
+  const level = known ?? (await amp.readVolume(mode)); // known: read a moment ago, by whoever asks
   if (level <= cap) return;
   log.info(`${OUTPUT_NAME[mode]} are at ${fmtVol(level)}; lowering to ${fmtVol(cap)} before switching`);
   const now = await amp.moveVolume(mode, cap, cap);
@@ -223,10 +224,8 @@ function repaint(part) {
       const settingsChanged = parts.has("config") || parts.has("claim");
       volumeDial.paintAll();
       if (settingsChanged) for (const k of settingKeys) k.paintAll();
-      if (settingsChanged || parts.has("profiles")) {
-        profileKey.paintAll();
-        modeKey.paintAll();
-      }
+      if (settingsChanged || parts.has("profiles")) profileKey.paintAll();
+      if (settingsChanged || parts.has("profiles") || (parts.has("volume") && modeKey.usesLevel)) modeKey.paintAll();
     });
   }
   dirty.add(part);
@@ -417,6 +416,16 @@ class VolumeDial extends SingletonAction {
 
   modesInUse() {
     return [...new Set([...this.#settings.values()].map((s) => this.#modeOf(s)))];
+  }
+
+  /**
+   * The lowest ceiling of the dials that turn this output, and the top of low gain when no dial
+   * does. A way back from a mode turns nothing up above it: what the deck raises by itself keeps
+   * to the ceiling the user gave the deck.
+   */
+  ceilingFor(output) {
+    const ceilings = [...this.#settings.values()].filter((s) => s.mode === "auto" || s.mode === output).map((s) => s.maxVolume);
+    return Math.min(LOW_GAIN_MAX_DB, ...ceilings);
   }
 
   // ---- Strip (layouts/volume.json: which output, the level, the bar; all centred, no icon)
@@ -896,83 +905,252 @@ class ModeKey extends DeckKey {
       profileId: profileId === "" || profileId === "keep" ? null : profileId,
       target: level === "" ? null : parseTarget(level),
       badLevel: level !== "" && parseTarget(level) === null,
-      switches: MODE_SWITCHES.filter(([name, , states]) => Object.hasOwn(states, settings[name])).map(([name, key, states]) => ({ key, desired: states[settings[name]] })),
+      switches: MODE_SWITCHES.filter(([name, , states]) => Object.hasOwn(states, settings[name])).map(([name, key, states]) => ({ name, on: settings[name] === "ON", key, desired: states[settings[name]] })),
     };
   }
 
   static isEmpty = ({ input, output, profileId, target, switches }) => !input && !output && profileId === null && target === null && switches.length === 0;
+
+  /** What a mode sets, without how its key looks: this is what is remembered of the mode that was set last. */
+  static what = (settings) => Object.fromEntries(MODE_FIELDS.filter((name) => settings[name] !== undefined).map((name) => [name, settings[name]]));
 
   /** Modes need the profile list when one of them sets a profile. */
   get usesProfiles() {
     return onDeck(this).some((a) => ModeKey.parts(this.settingsOf(a)).profileId !== null);
   }
 
+  /** A mode that is nothing but a level is lit by the level, so the level has to be known and its key painted when it changes. */
+  get usesLevel() {
+    return onDeck(this).some((a) => setsOnlyALevel(ModeKey.parts(this.settingsOf(a))));
+  }
+
   paint(action, settings) {
-    const { input, output, profileId, switches } = ModeKey.parts(settings);
-    // Whether each part it sets is so; a mode that only sets a level has none and stays dark.
-    const parts = [];
-    if (input !== null) parts.push(amp.shown(["General", "Input Mode"]) === input);
-    if (output !== null) parts.push(amp.shown(["General", "Output Mode"]) === output);
-    if (profileId !== null) parts.push(Boolean(findProfile(profileId)) && amp.profileActive(findProfile(profileId)));
-    for (const { key, desired } of switches) {
-      // loudness and crossfeed are per output: the one the mode switches to, else the live one
-      const value = amp.shown(resolvePath(key.spec.path, output ?? amp.shownOutput));
-      parts.push(value !== undefined && key.stateFor(value) === desired);
-    }
-    send(action.setState(parts.length > 0 && parts.every(Boolean) ? 1 : 0));
+    // Lit while every part it sets is so. The level is the dial's business, except for a mode
+    // that sets nothing else: that one is lit while the live output is at its level.
+    send(action.setState(inUse(ModeKey.parts(settings), setupOf(amp.cfg, { shown: true })) ? 1 : 0));
     send(action.setTitle(lifted(ModeKey.title(settings))));
   }
 
   async onKeyDown(ev) {
     const settings = ev.payload.settings ?? {};
-    await attempt(ev.action, "Mode", () => this.run(settings));
+    // A step of a Multi Action sets its mode every time it runs, like every other key there:
+    // one that went back on every second run would make the same Multi Action do two things.
+    await attempt(ev.action, "Mode", () => this.run(settings, { mayGoBack: !ev.payload.isInMultiAction }));
   }
 
-  async run(settings) {
+  /**
+   * What a press does. It sets the mode. Or, when the mode is lit already and it is remembered
+   * how the amp was set before modes were picked, it goes back to that.
+   */
+  async run(settings, { mayGoBack = true } = {}) {
     const parts = ModeKey.parts(settings);
-    const { input, output, profileId, target, switches } = parts;
     if (parts.badLevel) throw new Error(`"${settings.sceneVolume}" is not a level between -127.5 and 0 dB`);
     if (ModeKey.isEmpty(parts)) throw new Error("nothing chosen for this key");
     // What it will lead to shows at once, one claim per setting, until the amp has confirmed or refused it.
     const claims = [];
     const newClaim = () => claims[claims.push(amp.claim()) - 1];
+    const release = () => {
+      for (const claim of claims.splice(0)) claim.release();
+    };
+    const expect = (back, home) => (back ? this.#expectHome(home, newClaim) : this.#expectSet(parts, newClaim));
     try {
-      if (!amp.error) {
-        if (input) newClaim().show(["General", "Input Mode"], input);
-        if (output) newClaim().show(["General", "Output Mode"], output);
-        const known = profileId === null ? null : findProfile(profileId);
-        if (known) newClaim().show(amp.profilePath(known.Type), known.ID);
-      }
-      for (const part of switches) part.key.expect((part.claim = newClaim()), part.desired, output ?? undefined);
+      // Going by the last readings; the amp itself is asked below, and what shows is put right if it differs.
+      const last = store.get("home", null);
+      let back = mayGoBack && !amp.error && leadsBack(parts, last, setupOf(amp.cfg), ModeKey.parts);
+      if (!amp.error) expect(back, last);
+      else for (const part of parts.switches) part.claim = newClaim();
       await amp.operate(async () => {
         const cfg = await amp.readConfig(FRESH_MS);
-        const from = amp.activeOutput;
-        const to = output ?? from;
-        for (const { key } of switches) key.locate(cfg, to); // a firmware without one of them: stop before anything is switched
-        const also = switches.map(({ key, desired }) => `, ${key.spec.name} ${key.spec.values[desired]}`).join("");
-        log.info(`Mode: input ${input ?? "as it is"}, output ${output ?? "as it is"}, profile ${profileId === null ? "as it is" : profileName(profileId) ?? profileId}, level ${target === null ? "as it is" : fmtVol(target)}${also}`);
-        // Quieter first, on the output we are going to, before it can be heard. Then the EQ:
-        // the one step that can be refused (a profile deleted in Core), so it comes before
-        // anything is switched. Output after that, and louder last.
-        await lowerBeforeSwitch(to, target ?? (to === from ? null : startCap(settings, to)));
-        if (profileId !== null) await device.activateProfile(profileId);
-        if (input && currentValue(cfg, ["General", "Input Mode"]) !== input) await writeSetting(cfg, ["General", "Input Mode"], input);
-        if (to !== from) await writeSetting(cfg, ["General", "Output Mode"], to);
-        if (switches.length > 0) {
-          // Each one as its own key does it, on the output that is live by now. An EQ profile can
-          // bring its own loudness and crossfeed along, so they are looked at again first.
-          const now = await amp.readConfig();
-          for (const part of switches) await part.key.apply(now, { desired: part.desired, mode: to, claim: part.claim });
+        // Whether the mode is in use, and whether anything has been set by hand since the last
+        // mode, is asked of the amp and not of what the deck shows.
+        const home = store.get("home", null);
+        const via = home?.via ? ModeKey.parts(home.via) : null;
+        if (parts.profileId !== null || (via !== null && via.profileId !== null)) await amp.readProfiles(FRESH_MS);
+        // The level counts for a mode that is nothing else, and for whether a mode with one has anything left to set.
+        if (parts.target !== null || (via !== null && setsOnlyALevel(via))) await amp.readVolume(amp.activeOutput, FRESH_MS);
+        const now = setupOf(cfg);
+        const going = isAlive(home, now, ModeKey.parts);
+        const really = mayGoBack && leadsBack(parts, home, now, ModeKey.parts);
+        if (really !== back) {
+          release();
+          expect((back = really), home);
         }
-        if (target !== null && amp.volume[to] !== target) await amp.moveVolume(to, target, LOW_GAIN_MAX_DB);
-        if (profileId !== null) await amp.readProfiles();
-        await amp.readConfig();
+        if (really) {
+          await this.#goBack(cfg, home, settings, newClaim);
+          await remember(null);
+        } else {
+          // What a row of modes changes is added up; a mode pressed from anywhere else starts afresh.
+          const next = await this.#set(cfg, parts, settings, going ? home : null);
+          await remember(isEmptyHome(next) ? null : next);
+        }
       });
     } finally {
-      for (const claim of claims) claim.release();
+      release();
     }
   }
+
+  /** Shows what setting the mode will lead to. */
+  #expectSet({ input, output, profileId, switches }, newClaim) {
+    if (input) newClaim().show(["General", "Input Mode"], input);
+    if (output) newClaim().show(["General", "Output Mode"], output);
+    const known = profileId === null ? null : findProfile(profileId);
+    if (known) newClaim().show(amp.profilePath(known.Type), known.ID);
+    for (const part of switches) part.key.expect((part.claim = newClaim()), part.desired, output ?? undefined);
+  }
+
+  /** Shows what going back will lead to. */
+  #expectHome(home, newClaim) {
+    if (home.input) newClaim().show(["General", "Input Mode"], home.input);
+    if (home.output) newClaim().show(["General", "Output Mode"], home.output);
+    for (const output of OUTPUTS) {
+      const part = home.outputs?.[output] ?? {};
+      const known = part.profileId == null ? null : findProfile(part.profileId);
+      if (known) newClaim().show(amp.profilePath(known.Type), known.ID);
+      if (part.loudness !== undefined) loudnessKey.expect(newClaim(), part.loudness ? 1 : 0, output);
+      if (part.crossfeed !== undefined) crossfeedKey.expect(newClaim(), part.crossfeed ? 1 : 0, output);
+    }
+    if (home.led !== undefined) ledKey.expect(newClaim(), home.led ? 0 : 1);
+  }
+
+  /** Sets the mode, inside an operation that has just read `cfg`. Resolves with `home` and what this changed, for the way back. */
+  async #set(cfg, { input, output, profileId, target, switches }, settings, home) {
+    const from = amp.activeOutput;
+    const to = output ?? from;
+    for (const { key } of switches) key.locate(cfg, to); // a firmware without one of them: stop before anything is switched
+    const also = switches.map(({ key, desired }) => `, ${key.spec.name} ${key.spec.values[desired]}`).join("");
+    log.info(`Mode: input ${input ?? "as it is"}, output ${output ?? "as it is"}, profile ${profileId === null ? "as it is" : profileName(profileId) ?? profileId}, level ${target === null ? "as it is" : fmtVol(target)}${also}`);
+    const cap = target ?? (to === from ? null : startCap(settings, to));
+    // How things are now, for the way back. The output we are going to is asked how loud it is
+    // if it may be turned down; the one we are leaving, because that is where it comes back to.
+    const loud = cap === null ? undefined : await amp.readVolume(to);
+    if (to !== from) await amp.readVolume(from, FRESH_MS);
+    const before = setupOf(cfg);
+    // Quieter first, on the output we are going to, before it can be heard. Then the EQ:
+    // the one step that can be refused (a profile deleted in Core), so it comes before
+    // anything is switched. Output after that, and louder last.
+    await lowerBeforeSwitch(to, cap, loud);
+    if (profileId !== null) await device.activateProfile(profileId);
+    if (input && currentValue(cfg, ["General", "Input Mode"]) !== input) {
+      await writeSetting(cfg, ["General", "Input Mode"], input);
+      if (to !== from) cfg = await reread(cfg);
+    }
+    if (to !== from) await writeSetting(cfg, ["General", "Output Mode"], to);
+    if (switches.length > 0) {
+      // Each one as its own key does it, on the output that is live by now. An EQ profile can
+      // bring its own loudness and crossfeed along, so they are looked at again first.
+      const now = await amp.readConfig();
+      for (const part of switches) await part.key.apply(now, { desired: part.desired, mode: to, claim: part.claim });
+    }
+    if (target !== null && amp.volume[to] !== target) await amp.moveVolume(to, target, LOW_GAIN_MAX_DB);
+    if (profileId !== null) await amp.readProfiles();
+    return addChanges(home, before, setupOf(await amp.readConfig()), ModeKey.what(settings), target !== null);
+  }
+
+  /**
+   * Back to how the amp was set before modes were picked, in the order a mode is set in:
+   * quieter first, the EQ before anything is switched, louder last.
+   *
+   * The volume is the one thing that is not simply put back, because what is remembered can be
+   * many modes old and a level is the one setting that can startle. No output is left louder
+   * than it was before the modes. And one is turned up in two cases only: an output that comes
+   * back has come on no louder than an output may come on, and is turned up again to where it
+   * was set a moment ago; and a level that the mode set last put in place of another is taken
+   * back. Neither goes above the dial's ceiling. The level of an output that is not live
+   * afterwards is only ever turned down.
+   */
+  async #goBack(cfg, home, settings, newClaim) {
+    const from = amp.activeOutput;
+    const to = home.output ?? from;
+    const other = to === "RCA" ? "Headphone" : "RCA";
+    const [mine, theirs] = [home.outputs?.[to] ?? {}, home.outputs?.[other] ?? {}];
+    // What belongs to the output we are leaving is put back while it is still the live one,
+    // the way its own keys do it. The rest once the output we end on is live.
+    const leaving = [];
+    const staying = [];
+    for (const [mode, part] of [[other, theirs], [to, mine]]) {
+      const switches = to !== from && mode === from ? leaving : staying;
+      if (part.loudness !== undefined) switches.push({ key: loudnessKey, desired: part.loudness ? 1 : 0, mode });
+      if (part.crossfeed !== undefined) switches.push({ key: crossfeedKey, desired: part.crossfeed ? 1 : 0, mode });
+    }
+    if (home.led !== undefined) staying.push({ key: ledKey, desired: home.led ? 0 : 1, mode: to });
+    for (const { key, mode } of [...leaving, ...staying]) key.locate(cfg, mode); // a firmware without one of them: stop before anything is switched
+    log.info("Mode: back to how the amp was set before modes were picked");
+
+    const ceiling = volumeDial.ceilingFor(to);
+    const before = mine.level ?? null; // how loud it was before the modes
+    let goal = null; // where the output we end on is taken; null: its level is left alone
+    if (to !== from) {
+      // It comes back: as loud as it is set now, if that is no louder than before the modes,
+      // and on the way there no louder than an output may come on.
+      const now = await amp.readVolume(to);
+      goal = before === null ? now : Math.min(before, now);
+      const start = startCap(settings, to);
+      await lowerBeforeSwitch(to, start === null ? goal : Math.min(goal, start), now);
+    } else if (home.own?.output === to && Number.isFinite(home.own.level)) {
+      // It stays, and the mode set last gave it a level of its own: that is taken back.
+      goal = Math.min(home.own.level, before ?? home.own.level);
+      if ((await amp.readVolume(to, FRESH_MS)) > goal) await amp.moveVolume(to, goal, goal);
+    }
+
+    const profiles = mine.profileId != null || theirs.profileId != null;
+    if (profiles) {
+      await amp.readProfiles(FRESH_MS);
+      for (const part of [mine, theirs]) if (part.profileId != null && !findProfile(part.profileId)?.Active) await device.activateProfile(part.profileId);
+    }
+    if (leaving.length > 0) {
+      const now = await amp.readConfig(); // an EQ profile can bring its own loudness and crossfeed along
+      for (const { key, desired, mode } of leaving) await key.apply(now, { desired, mode, claim: newClaim() });
+    }
+    if (home.input && currentValue(cfg, ["General", "Input Mode"]) !== home.input) {
+      await writeSetting(cfg, ["General", "Input Mode"], home.input);
+      if (to !== from) cfg = await reread(cfg);
+    }
+    if (to !== from) await writeSetting(cfg, ["General", "Output Mode"], to);
+    if (staying.length > 0) {
+      const now = await amp.readConfig();
+      for (const { key, desired, mode } of staying) await key.apply(now, { desired, mode, claim: newClaim() });
+    }
+    if (goal !== null && amp.volume[to] < Math.min(goal, ceiling)) await amp.moveVolume(to, Math.min(goal, ceiling), ceiling);
+    if (theirs.level != null && (await amp.readVolume(other)) > theirs.level) await amp.moveVolume(other, theirs.level, theirs.level);
+    if (profiles) await amp.readProfiles();
+    await amp.readConfig();
+  }
 }
+
+/** The settings of a Mode key that say what it sets. (They are still called scene…, for the same reason as its id.) */
+const MODE_FIELDS = ["sceneInput", "sceneOutput", "sceneProfile", "sceneVolume", ...MODE_SWITCHES.map(([name]) => name)];
+
+/**
+ * Everything a mode can change, as home.js wants it: as the amp has it in `cfg`, or, for
+ * painting, as it is `shown` (with what has just been asked for and not yet confirmed).
+ */
+function setupOf(cfg, { shown = false } = {}) {
+  const value = (settingPath) => (shown ? amp.shown(settingPath) : cfg ? currentValue(cfg, settingPath) : undefined);
+  const is = (key, state, mode) => {
+    const current = value(resolvePath(key.spec.path, mode));
+    return current === undefined ? undefined : key.stateFor(current) === state;
+  };
+  const active = (type) => amp.profiles.find((p) => p.Type === type && (shown ? amp.profileActive(p) : Boolean(p.Active)))?.ID;
+  const output = value(["General", "Output Mode"]);
+  return {
+    output: isOutput(output) ? output : undefined, // not read yet: no mode is in use
+    input: value(["General", "Input Mode"]),
+    led: is(ledKey, 0),
+    outputs: Object.fromEntries(
+      OUTPUTS.map((mode) => [mode, { profileId: active(mode) === undefined ? null : String(active(mode)), level: amp.volume[mode], loudness: is(loudnessKey, 1, mode), crossfeed: is(crossfeedKey, 1, mode) }]),
+    ),
+  };
+}
+
+/** Keeps what there is to go back to, in both places the plugin keeps things; a failure to write is no reason to stop. */
+const remember = (home) => store.set("home", home).catch((err) => log.warn(`state.json: ${err.message}`));
+
+/**
+ * For a second write to the same group. Firmware that resets what a write leaves out is sent
+ * the whole group each time, as it was read, so the group has to be read again in between or
+ * the second write takes back the first.
+ */
+const reread = (cfg) => (caps.partialUpdates === false ? amp.readConfig() : cfg);
 
 // ---- Set volume key ----------------------------------------------------------
 
@@ -1215,7 +1393,7 @@ for (const a of [volumeDial, ...allKeys]) streamDeck.actions.registerAction(a);
 
 amp.wanted = () => ({
   any: [volumeDial, ...settingKeys, profileKey, modeKey].some((a) => onDeck(a).length > 0),
-  volumes: volumeDial.modesInUse(),
+  volumes: [...new Set([...volumeDial.modesInUse(), ...(modeKey.usesLevel ? [amp.activeOutput] : [])])],
   profiles: onDeck(profileKey).length > 0 || modeKey.usesProfiles,
 });
 
