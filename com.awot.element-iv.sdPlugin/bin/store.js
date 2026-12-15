@@ -5,7 +5,8 @@
 // They are kept twice, because each place fails in a way the other does not:
 //   - state.json in the plugin folder, replaced atomically. set() resolves once it is there,
 //     so a fact can be made safe before the amp is changed. Installing a new version of the
-//     plugin replaces that folder, and the file with it.
+//     plugin replaces that folder, and the file with it. Windows can refuse the replacing for
+//     a moment; it is then tried again (see REFUSED_FOR_NOW).
 //   - the Stream Deck app's settings for this plugin, which survive an update. They are sent
 //     to the app, and when the app writes them to disk is the app's business.
 // Each copy carries a count of the changes made to it (`rev`); the higher count wins. The
@@ -17,22 +18,35 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+// Windows does not let a file be replaced while another program has it open: a virus scanner
+// looking at what was just written, a backup, somebody reading it. That is over within
+// milliseconds, so a write that is refused for that reason is tried again a few times before
+// it counts as failed. All of it stays under half a second, because a key press is waiting
+// for set() (a mute does not go to the amp before its offset is safe).
+const REFUSED_FOR_NOW = new Set(["EPERM", "EACCES", "EBUSY"]);
+export const RETRY_PAUSES_MS = [10, 20, 40, 80, 160];
+
 export class Store {
   /** Called after every change, for the owner to pass `snapshot` on to the app. */
   onChange = null;
 
   #file;
+  #io;
+  #pauses;
   #data = {};
   #rev = 0;
   #saving = Promise.resolve();
 
-  constructor(file) {
+  /** `io` and `pauses` are for the tests: file operations that can be made to fail, and no waiting. */
+  constructor(file, { io = { readFile, rename, writeFile }, pauses = RETRY_PAUSES_MS } = {}) {
     this.#file = file;
+    this.#io = io;
+    this.#pauses = pauses;
   }
 
   async load() {
     try {
-      const { rev, ...data } = JSON.parse(await readFile(this.#file, "utf8"));
+      const { rev, ...data } = JSON.parse(await this.#io.readFile(this.#file, "utf8"));
       this.#data = data;
       // A file from before there was a count is one change ahead of having nothing.
       this.#rev = Number.isInteger(rev) ? rev : Object.keys(data).length ? 1 : 0;
@@ -84,10 +98,19 @@ export class Store {
 
   #write() {
     const text = JSON.stringify(this.snapshot, null, 2);
+    const tmp = `${this.#file}.tmp`;
     const save = async () => {
-      const tmp = `${this.#file}.tmp`;
-      await writeFile(tmp, text);
-      await rename(tmp, this.#file);
+      for (let tries = 0; ; tries++) {
+        try {
+          await this.#io.writeFile(tmp, text);
+          return await this.#io.rename(tmp, this.#file);
+        } catch (err) {
+          // Refused because somebody has the file open: once more, a little later. Anything
+          // else (no such folder, disk full) would fail the same way again.
+          if (!REFUSED_FOR_NOW.has(err?.code) || tries >= this.#pauses.length) throw err;
+          await new Promise((r) => setTimeout(r, this.#pauses[tries]));
+        }
+      }
     };
     this.#saving = this.#saving.then(save, save);
     return this.#saving;

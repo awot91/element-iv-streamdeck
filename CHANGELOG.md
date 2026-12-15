@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.1
+
+- **A write that Windows refuses for a moment is tried again.** The plugin keeps a few facts in a file of its own: the offset under a mute, your LED mode, what there is to go back to from a mode. Windows does not let a file be replaced while another program has it open, a virus scanner for one, and the write then failed. Nothing was lost by that, because the same facts also go to the Stream Deck app's settings, but the file stayed behind until the next write. The write is now tried again a few times, all within half a second.
+
 ## 1.10.0
 
 - **A second press of a lit Mode key goes back.** When a Mode key is pressed, the plugin now remembers how the amp was set just before: output, input, EQ profile, loudness, crossfeed and the LED, as far as the mode changes them. Pressing the key again while it is lit puts that back. Until now a mode could only be left by pressing another one.

@@ -874,6 +874,50 @@ check("memory: an update of the plugin keeps the offset under a mute, the LED mo
   assert.deepEqual(await json(deck, "state.json"), kept, "and the new folder has its copy again");
 });
 
+check("memory: a write that Windows refuses for a moment is tried again, and one that is refused all along stops nothing and loses nothing", async ({ sim, deck }) => {
+  sim.settings.DSP.RCA["Output Offset"].Offset = -6;
+  sim.settings.UI["LED Mode"] = "5 MIN STANDBY";
+  const complaints = async () => ((await deck.logText()).match(/state\.json: EPERM/g) ?? []).length;
+
+  // Refused twice, as when a virus scanner is looking at the file. The third try goes through.
+  await deck.launch({ env: { RIG_REFUSE_STATE_WRITES: "2" } });
+  const dial = deck.show("volume");
+  const mute = deck.show("mute", { column: 1 });
+  await ready(deck, dial);
+  mute.keyDown();
+  await deck.until(() => offset(sim, "RCA") === -127.5 && deck.keyState(mute) === 1, 4000, "muted");
+  await deck.until(() => deck.globalSettings.state?.offsetBeforeMute?.RCA === -6, 2000, "the offset in the app's settings");
+  await sleep(500); // the write is over by now; the file is looked at once, not while it is being replaced
+  assert.equal((await json(deck, "state.json"))?.offsetBeforeMute?.RCA, -6, "and in the plugin's own file");
+  assert.equal(await complaints(), 0, "nothing to report");
+  await deck.kill();
+
+  // Refused every time, as if the file were locked for good. The key still does its work, a
+  // third of a second later, and what was to be written is in the app's settings.
+  await deck.launch({ env: { RIG_REFUSE_STATE_WRITES: "100000" } });
+  const led = deck.show("led", { column: 2, context: "led-locked" });
+  await deck.until(() => deck.keyState(led) === 0, 6000, "the LED key showing on");
+  await sleep(600);
+  led.keyDown();
+  await deck.until(() => sim.settings.UI["LED Mode"] === "OFF" && deck.keyState(led) === 1, 5000, "the LED off");
+  await deck.until(() => deck.globalSettings.state?.ledOnMode === "5 MIN STANDBY", 2000, "the LED mode to come back to in the app's settings");
+  await deck.until(async () => (await complaints()) > 0, 3000, "the plugin saying in its log that the file could not be written");
+  assert.equal(deck.alerts(led), 0, "that is no reason to warn on the key");
+  await sleep(500);
+  assert.equal((await json(deck, "state.json"))?.ledOnMode, undefined, "it is not in the file");
+  await deck.kill();
+
+  // The next start, with nobody in the way. The newer copy is the app's, and the LED comes back the way the user had it.
+  await deck.launch();
+  const again = deck.show("led", { column: 2, context: "led-free" });
+  await deck.until(() => deck.keyState(again) === 1, 6000, "the LED key showing off");
+  await sleep(600);
+  again.keyDown();
+  await deck.until(() => sim.settings.UI["LED Mode"] === "5 MIN STANDBY", 5000, "the user's own LED mode").catch((err) => assert.fail(`${err.message}; it is ${sim.settings.UI["LED Mode"]}`));
+  await sleep(500);
+  assert.equal((await json(deck, "state.json"))?.ledOnMode, "5 MIN STANDBY", "and the file has caught up");
+});
+
 check("memory: a settings panel that writes back an older copy does not undo it", async ({ sim, deck }) => {
   sim.settings.DSP.RCA["Output Offset"].Offset = -9;
   await deck.launch();
@@ -1094,7 +1138,7 @@ const changes = (sim, from) => sim.log.slice(from).filter((e) => ["UpdateVolume"
 /**
  * What there is to go back to, as the plugin has it on record. Asked of its entry in the app's
  * settings, not of its own file: that file is replaced in one go, and on Windows a test that
- * is reading it at that moment makes the replacing fail.
+ * is reading it at that moment is in the way of that.
  */
 const home = (deck) => deck.globalSettings.state?.home;
 

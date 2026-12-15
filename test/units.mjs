@@ -2,13 +2,13 @@
 // queue and claims of amp.js with a stand-in for the device. Run: node test/units.mjs
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Amp, isMuteOffset } from "../com.awot.element-iv.sdPlugin/bin/amp.js";
 import { addChanges, inUse, isAlive, isEmptyHome, leadsBack, setsOnlyALevel } from "../com.awot.element-iv.sdPlugin/bin/home.js";
 import { FlightRecorder } from "../com.awot.element-iv.sdPlugin/bin/recorder.js";
-import { Store } from "../com.awot.element-iv.sdPlugin/bin/store.js";
+import { RETRY_PAUSES_MS, Store } from "../com.awot.element-iv.sdPlugin/bin/store.js";
 import { nextStep, parseTarget, preview } from "../com.awot.element-iv.sdPlugin/bin/volume.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -90,8 +90,56 @@ const quiet = { debug() {}, info() {}, warn() {}, error() {} };
   const old = await fresh("old.json");
   assert.equal(old.meet(undefined), "ours");
   assert.deepEqual(old.snapshot, { rev: 1, ledOnMode: "WITH SCREEN" });
-  await rm(dir, { recursive: true });
   console.log("ok  store: survives a restart, skips needless writes, shrugs off a damaged file; of its two copies the newer one wins");
+
+  // Windows refuses to replace a file that another program has open at that moment. That is tried again.
+  const refused = (code) => Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+  /** File operations whose rename fails `times` times with `code` before it goes through. */
+  const reluctant = (times, code = "EPERM") => {
+    const io = { tries: 0, left: times, readFile, writeFile, rename: async (from, to) => (io.tries++, io.left-- > 0 ? Promise.reject(refused(code)) : rename(from, to)) };
+    return io;
+  };
+  const instantly = [0, 0, 0];
+
+  const scanned = reluctant(3);
+  const d = new Store(path.join(dir, "d.json"), { io: scanned, pauses: instantly });
+  await d.set("x", 1);
+  assert.equal(scanned.tries, 4, "three refusals, and then it went through");
+  assert.equal((await fresh("d.json")).get("x"), 1);
+
+  // Refused every time, it fails after as many tries as there are pauses and one. What was to be
+  // written is not lost for that: it is known, it has gone to the app, and the next write takes it along.
+  const locked = reluctant(Infinity, "EBUSY");
+  const e = new Store(path.join(dir, "e.json"), { io: locked, pauses: instantly });
+  const passedOn = [];
+  e.onChange = () => passedOn.push(e.snapshot);
+  await assert.rejects(e.set("x", 1), { code: "EBUSY" });
+  assert.equal(locked.tries, 4);
+  assert.equal(e.get("x"), 1);
+  assert.deepEqual(passedOn, [{ rev: 1, x: 1 }]);
+  locked.left = 0; // whoever had it has let go
+  await e.set("y", 2);
+  const later = await fresh("e.json");
+  assert.deepEqual([later.get("x"), later.get("y")], [1, 2]);
+
+  // What is wrong for good is not tried again: it would be wrong again.
+  for (const code of ["ENOSPC", "ENOENT", null]) {
+    const broken = reluctant(1, code);
+    await assert.rejects(new Store(path.join(dir, "f.json"), { io: broken, pauses: instantly }).set("x", 1));
+    assert.equal(broken.tries, 1, String(code));
+  }
+  // With no pauses to go by there is one try, as there was before any of this.
+  const once = reluctant(1);
+  await assert.rejects(new Store(path.join(dir, "g.json"), { io: once, pauses: [] }).set("x", 1), { code: "EPERM" });
+  assert.equal(once.tries, 1);
+  // A key press waits for the write, so all the waiting together has to stay short.
+  assert.ok(RETRY_PAUSES_MS.length >= 3 && RETRY_PAUSES_MS.reduce((sum, ms) => sum + ms, 0) < 500, `the pauses add up to ${RETRY_PAUSES_MS.reduce((sum, ms) => sum + ms, 0)} ms`);
+  // And for real, with the pauses it has: refused twice, written the third time.
+  const real = reluctant(2, "EACCES");
+  await new Store(path.join(dir, "h.json"), { io: real }).set("x", 7);
+  assert.equal((await fresh("h.json")).get("x"), 7);
+  await rm(dir, { recursive: true });
+  console.log("ok  store: a write that Windows refuses for the moment is tried again a few times, and what is wrong for good is not");
 }
 
 // ---- recorder.js -------------------------------------------------------------------

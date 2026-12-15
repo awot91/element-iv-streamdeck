@@ -71,6 +71,8 @@ Two copies need a rule for which one counts. Each carries a count of the changes
 
 The app's settings are also one object shared with the settings panels, and a panel writes back all of it as it last saw it, the plugin's entry included. The plugin is the only one that ever changes that entry. So when it is handed a count lower than its own, it writes its copy again. It is the version number of optimistic locking, with the roles simpler than usual: nobody is refused, the owner repairs.
 
+The file is replaced in one go: written beside itself and renamed over the old one, so it is never half there. On Windows that renaming is refused while another program has the file open, a virus scanner looking at what was just written, for one. It lasts milliseconds. So a write that is refused for that reason is tried again, a few times with growing pauses that add up to under half a second, because a key press is waiting for it: a mute does not go to the amp before its offset is safe. What fails for another reason is not tried again; it would fail again. And a write that fails after all is logged and no more than that: the fact is still in the plugin's memory and in the app's settings, and the next write takes it along. This came up in a test, which read the file at the moment it was replaced.
+
 ### 8. A second press of a Mode key goes back, to one remembered setup
 
 A mode could be set and never left: the only way out was another mode. Now a press of a lit Mode key puts the amp back the way it was before modes were picked.
