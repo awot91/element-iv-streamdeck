@@ -1091,7 +1091,12 @@ check("looks: a picture that is gone is reported once, not every few seconds", a
 const whole = (sim) => JSON.stringify({ settings: sim.settings, volume: sim.volume, active: sim.profiles.filter((p) => p.Active).map((p) => p.ID) });
 /** What was done to the amp since command number `from`, without the questions. */
 const changes = (sim, from) => sim.log.slice(from).filter((e) => ["UpdateVolume", "ActivateProfile", "Update", "Audition"].includes(e.cmd.Action));
-const home = async (deck) => (await json(deck, "state.json"))?.home;
+/**
+ * What there is to go back to, as the plugin has it on record. Asked of its entry in the app's
+ * settings, not of its own file: that file is replaced in one go, and on Windows a test that
+ * is reading it at that moment makes the replacing fail.
+ */
+const home = (deck) => deck.globalSettings.state?.home;
 
 check("mode back: a second press goes back to how the amp was set, in the safe order, and the key goes dark at once", async ({ sim, deck }) => {
   // The user's own setup: headphones on USB at -25 dB, with their second profile.
@@ -1109,14 +1114,15 @@ check("mode back: a second press goes back to how the amp was set, in the safe o
   const custom = whole(sim);
   game.keyDown();
   await deck.until(() => sim.output === "RCA" && sim.settings.General["Input Mode"] === "SPDIF" && sim.profiles[3].Active && deck.keyState(game) === 1, 6000, "Game set and lit");
-  await deck.until(async () => (await home(deck))?.output === "Headphone", 3000, "the setup from before on record");
-  assert.deepEqual(await home(deck), {
+  await deck.until(() => home(deck)?.output === "Headphone", 3000, "the setup from before on record");
+  assert.deepEqual(home(deck), {
     output: "Headphone", input: "USB",
     outputs: { Headphone: { level: -22 }, RCA: { profileId: "2", loudness: false } },
     via: { sceneInput: "SPDIF", sceneOutput: "RCA", sceneProfile: "3", loudness: "ON" },
   });
   assert.equal(sim.volume.Headphone, -22, "the headphones were left as they were");
   await released(deck, sim);
+  assert.deepEqual((await json(deck, "state.json"))?.home, home(deck), "and it is in the plugin's own file too");
 
   const [from, sentFrom] = [sim.log.length, deck.sent.length];
   const t = game.keyDown();
@@ -1135,13 +1141,13 @@ check("mode back: a second press goes back to how the amp was set, in the safe o
   assert.equal(did[5].volume.Headphone, -40, "when they went live: no louder than headphones may come on");
   assert.equal(sim.peak.Headphone, -22, "and then up to where they were, never above it");
   assert.equal(whole(sim), custom, "as if the mode had never been pressed");
-  assert.equal(await home(deck), null, "nothing left to go back to");
+  assert.equal(home(deck), null, "nothing left to go back to");
   assert.deepEqual([deck.keyState(game), deck.alerts(game)], [0, 0]);
 
   // The next press sets the mode again, and the one after that goes back again.
   game.keyDown();
   await deck.until(() => sim.output === "RCA" && deck.keyState(game) === 1, 6000, "Game again");
-  await deck.until(async () => (await home(deck))?.output === "Headphone", 3000, "on record again");
+  await deck.until(() => home(deck)?.output === "Headphone", 3000, "on record again");
   game.keyDown();
   await deck.until(() => whole(sim) === custom, 8000, "back again");
 });
@@ -1164,7 +1170,7 @@ check("mode back: from one mode to the next it stays the setup from before any o
   music.keyDown();
   await deck.until(() => sim.output === "Headphone" && sim.profiles[1].Active && sim.settings.General["Input Mode"] === "USB", 6000, "Music");
   await deck.until(() => deck.keyState(music) === 1 && deck.keyState(game) === 0 && deck.keyState(movies) === 0, 3000, "only Music lit");
-  await deck.until(async () => (await home(deck))?.via?.sceneProfile === "1", 3000, "Music on record as the last one");
+  await deck.until(() => home(deck)?.via?.sceneProfile === "1", 3000, "Music on record as the last one");
   assert.notEqual(whole(sim), custom);
 
   music.keyDown(); // again: not back to Movies, and not to Game
@@ -1187,11 +1193,11 @@ check("mode back: a mode the amp was already set like has nothing to go back to,
   game.keyDown();
   await sleep(1500);
   assert.deepEqual(changes(sim, from), [], "nothing to set, nothing to go back to");
-  assert.deepEqual([deck.keyState(game), deck.alerts(game), (await home(deck)) ?? null], [1, 0, null]);
+  assert.deepEqual([deck.keyState(game), deck.alerts(game), home(deck) ?? null], [1, 0, null]);
 
   movies.keyDown();
   await deck.until(() => sim.settings.DSP.RCA.Loudness.Enabled === "ON" && deck.keyState(movies) === 1, 5000, "Movies");
-  await deck.until(async () => (await home(deck))?.outputs?.RCA?.loudness === false, 3000, "on record");
+  await deck.until(() => home(deck)?.outputs?.RCA?.loudness === false, 3000, "on record");
   movies.keyDown();
   await deck.until(() => whole(sim) === gameSetup, 6000, "Game's setup");
   await deck.until(() => deck.keyState(game) === 1 && deck.keyState(movies) === 0, 3000, "Game lit, Movies dark");
@@ -1213,8 +1219,8 @@ check("mode back: something set by hand ends the row, and the next mode remember
   const own = whole(sim);
   movies.keyDown();
   await deck.until(() => sim.settings.DSP.RCA.Loudness.Enabled === "ON" && deck.keyState(movies) === 1, 5000, "Movies");
-  await deck.until(async () => (await home(deck))?.via?.loudness === "ON", 3000, "on record");
-  assert.equal((await home(deck)).outputs.RCA.crossfeed, undefined, "what Game had found is no longer in it");
+  await deck.until(() => home(deck)?.via?.loudness === "ON", 3000, "on record");
+  assert.equal(home(deck).outputs.RCA.crossfeed, undefined, "what Game had found is no longer in it");
   movies.keyDown();
   await deck.until(() => whole(sim) === own, 6000, "the setup made by hand");
   assert.equal(sim.settings.DSP.RCA.Crossfeed.Enabled, "ON");
@@ -1303,7 +1309,7 @@ check("mode back: the output that is being listened to is not turned up to a lev
   await sleep(1200);
   assert.equal(sim.volume.Headphone, -35, "not the -25 of before the modes: that is ten decibels up, in the ears, on one press");
   assert.deepEqual(changes(sim, from).filter((e) => e.cmd.Action === "UpdateVolume"), []);
-  assert.equal(await home(deck), null);
+  assert.equal(home(deck), null);
 });
 
 check("mode back: an output that comes back is turned up to where it is set now, and never above where it was before the modes", async ({ sim, deck }) => {
@@ -1379,7 +1385,7 @@ check("mode back: a level of the last mode is taken back, and one of a mode befo
   await sleep(800);
   quiet.keyDown(); // lit, but with its level still to set: this sets it, and does not go back
   await deck.until(() => sim.volume.RCA === -50, 6000, "-50 dB");
-  await deck.until(async () => (await home(deck))?.own?.level === -20, 3000, "on record: Quiet put its level in place of -20 dB");
+  await deck.until(() => home(deck)?.own?.level === -20, 3000, "on record: Quiet put its level in place of -20 dB");
   assert.equal(sim.settings.General["Input Mode"], "SPDIF");
   let from = sim.log.length;
   quiet.keyDown(); // back: Quiet's level is taken back, as far as the level from before the modes
@@ -1393,7 +1399,7 @@ check("mode back: a level of the last mode is taken back, and one of a mode befo
   await sleep(800);
   desk.keyDown();
   await deck.until(() => sim.settings.UI["LED Mode"] === "OFF" && deck.keyState(desk) === 1, 6000, "Desk");
-  await deck.until(async () => (await home(deck))?.led === true && (await home(deck)).own === undefined, 3000, "on record, without a level of Desk's own");
+  await deck.until(() => home(deck)?.led === true && home(deck).own === undefined, 3000, "on record, without a level of Desk's own");
   from = sim.log.length;
   desk.keyDown();
   await deck.until(() => sim.settings.UI["LED Mode"] === "ON" && sim.settings.General["Input Mode"] === "USB" && deck.keyState(desk) === 0, 6000, "the LED on and USB");
@@ -1460,7 +1466,7 @@ check("mode back: a profile that is gone stops the way back before anything is s
   await ready(deck, dial);
   desk.keyDown();
   await deck.until(() => sim.profiles[3].Active && sim.settings.General["Input Mode"] === "SPDIF" && deck.keyState(desk) === 1, 6000, "Desk");
-  await deck.until(async () => (await home(deck))?.outputs?.RCA?.profileId === "2", 3000, "on record");
+  await deck.until(() => home(deck)?.outputs?.RCA?.profileId === "2", 3000, "on record");
   sim.profiles.splice(2, 1); // deleted in JDS Labs' app while the mode was on
   const from = sim.log.length;
   desk.keyDown();
@@ -1468,7 +1474,7 @@ check("mode back: a profile that is gone stops the way back before anything is s
   await sleep(600);
   assert.deepEqual(changes(sim, from).filter((e) => e.cmd.Action !== "ActivateProfile"), [], "nothing was switched");
   assert.equal(sim.settings.General["Input Mode"], "SPDIF");
-  assert.equal((await home(deck))?.outputs?.RCA?.profileId, "2", "still on record");
+  assert.equal(home(deck)?.outputs?.RCA?.profileId, "2", "still on record");
 });
 
 check("mode back: a step of a Multi Action sets its mode every time, and the key on the deck still leads back", async ({ sim, deck }) => {
@@ -1481,7 +1487,7 @@ check("mode back: a step of a Multi Action sets its mode every time, and the key
   const custom = whole(sim);
   step.keyDown({ userDesiredState: 0 });
   await deck.until(() => sim.output === "Headphone" && sim.settings.DSP.Headphone.Loudness.Enabled === "ON" && deck.keyState(key) === 1, 6000, "the mode");
-  await deck.until(async () => (await home(deck))?.output === "RCA", 3000, "on record");
+  await deck.until(() => home(deck)?.output === "RCA", 3000, "on record");
   await sleep(600);
   const set = whole(sim);
   for (const state of [0, 1]) {
@@ -1491,7 +1497,7 @@ check("mode back: a step of a Multi Action sets its mode every time, and the key
     assert.deepEqual(changes(sim, from), [], "nothing to do");
     assert.equal(whole(sim), set);
   }
-  assert.equal((await home(deck))?.output, "RCA", "and what there is to go back to is kept");
+  assert.equal(home(deck)?.output, "RCA", "and what there is to go back to is kept");
   assert.deepEqual(step.sent().filter((m) => ["setState", "setTitle", "setImage"].includes(m.event)), [], "the state picked in the app is not painted over");
   key.keyDown(); // the key itself
   await deck.until(() => whole(sim) === custom, 8000, "the setup from before");
