@@ -27,6 +27,7 @@ import { DEFAULT_IDLE_CLOSE_MS, ElementIV, LOW_GAIN_MAX_DB, MAX_VOLUME_DB, PRODU
 import { OUTPUTS, addChanges, inUse, isAlive, isEmptyHome, leadsBack, setsOnlyALevel } from "./home.js";
 import { followsApp, keyImageFor } from "./key-image.js";
 import { FlightRecorder } from "./recorder.js";
+import { MODES_PROFILE } from "./modes-page.js";
 import { runSelfTest } from "./selftest.js";
 import { ACTIVE, buildPatch, currentValue, resolvePath } from "./settings.js";
 import { Store } from "./store.js";
@@ -47,6 +48,7 @@ const UUID = {
   mode: `${PLUGIN_UUID}.scene`, // its name until 1.7.2; the id stays, or keys made then would be lost
   setVolume: `${PLUGIN_UUID}.set-volume`,
   sendJson: `${PLUGIN_UUID}.send-json`,
+  page: `${PLUGIN_UUID}.page`,
 };
 
 const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -1179,6 +1181,80 @@ class SetVolumeKey extends DeckKey {
   }
 }
 
+// ---- Modes Page key ----------------------------------------------------------
+
+/**
+ * Modes: switches the deck to the Modes page, a profile that comes with the plugin for Mode
+ * keys (modes-page.js). On that page the same action, set to go back, returns to the profile
+ * that was showing before. It is a page rather than a Stream Deck folder because the app draws
+ * a folder's key itself: this key is the plugin's, with every Look option.
+ *
+ * Its title is a setting of ours, as for Mode keys: "Modes" or "Back" until the user types
+ * another, none once the field is cleared. With a title the symbol is smaller and higher.
+ */
+class PageKey extends DeckKey {
+  constructor() {
+    super(UUID.page);
+  }
+
+  static kind = (settings) => (settings.to === "back" ? "back" : "modes");
+
+  /** A key that has never had a title of its own gets the word for what it does. */
+  static defaultTitle = (settings) => (PageKey.kind(settings) === "back" ? "Back" : "Modes");
+
+  /**
+   * The title the key should have: the user's, or the word for what it does. A key turned from
+   * Modes into Back (or the other way) loses the word that no longer fits.
+   */
+  static titleOf(settings) {
+    const title = String(settings.title ?? PageKey.defaultTitle(settings)).trim();
+    const other = PageKey.defaultTitle({ to: PageKey.kind(settings) === "back" ? "modes" : "back" });
+    return title === other ? PageKey.defaultTitle(settings) : title;
+  }
+
+  /** The title as it goes on the key: ten letters to a line. */
+  static title = (settings) => wrapTitle(PageKey.titleOf(settings), 10);
+
+  images(settings) {
+    const lines = PageKey.title(settings).split("\n").filter(Boolean).length;
+    const file = `imgs/actions/page/${PageKey.kind(settings)}${["", "-titled"][lines] ?? "-titled2"}`;
+    return [{ glyph: inPlugin(`${file}-glyph@2x.png`), tile: inPlugin(`${file}@2x.png`) }];
+  }
+
+  paint(action, settings) {
+    send(action.setTitle(lifted(PageKey.title(settings))));
+  }
+
+  /** The title is a setting, so the panel shows it and clearing it means no title. */
+  #keepTitle(ev) {
+    const settings = ev.payload.settings ?? {};
+    if (settings.title !== undefined && PageKey.titleOf(settings) === String(settings.title).trim()) return;
+    send(ev.action.setSettings({ ...settings, title: PageKey.titleOf(settings) }));
+  }
+
+  onWillAppear(ev) {
+    super.onWillAppear(ev);
+    if (ev.action.isKey() && !ev.action.isInMultiAction()) this.#keepTitle(ev);
+  }
+
+  onDidReceiveSettings(ev) {
+    super.onDidReceiveSettings(ev);
+    if (ev.action.isKey() && !ev.action.isInMultiAction()) this.#keepTitle(ev);
+  }
+
+  async onKeyDown(ev) {
+    const back = PageKey.kind(ev.payload.settings ?? {}) === "back";
+    const device = ev.action.device.id;
+    try {
+      // With no profile named, Stream Deck goes back to the one that was showing before.
+      await (back ? streamDeck.profiles.switchToProfile(device) : streamDeck.profiles.switchToProfile(device, MODES_PROFILE));
+    } catch (err) {
+      log.error(`${back ? "Back" : "Modes page"}: ${err?.message ?? err}`);
+      send(ev.action.showAlert());
+    }
+  }
+}
+
 // ---- Send JSON key -----------------------------------------------------------
 
 class SendJsonKey extends DeckKey {
@@ -1388,7 +1464,7 @@ device.on("probe", (ev) => {
 const volumeDial = new VolumeDial();
 const profileKey = new ProfileKey();
 const modeKey = new ModeKey();
-const allKeys = [...settingKeys, profileKey, modeKey, new SetVolumeKey(), new SendJsonKey()];
+const allKeys = [...settingKeys, profileKey, modeKey, new SetVolumeKey(), new SendJsonKey(), new PageKey()];
 for (const a of [volumeDial, ...allKeys]) streamDeck.actions.registerAction(a);
 
 amp.wanted = () => ({

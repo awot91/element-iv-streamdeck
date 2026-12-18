@@ -54,6 +54,8 @@ ROWS = [  # image, label on the key, caption, what it shows
         ("profile/active", "Flat", "EQ Profile", "active"),
         ("set-volume/key", "-45 dB", "Set Volume", "shows its level"),
         ("send-json/key", "Describe", "Send JSON", "with a title"),
+        ("page/modes-titled", "Modes", "Modes Page", "opens the page"),
+        ("page/back-titled", "Back", "Modes Page", "set to go back"),
     ],
 ]
 BAR = [(0, "#2e9e5b"), (0.55, "#e0b23a"), (0.82, "#d9462b"), (1, "#7a1d12")]

@@ -2,14 +2,16 @@
 // queue and claims of amp.js with a stand-in for the device. Run: node test/units.mjs
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Amp, isMuteOffset } from "../com.awot.element-iv.sdPlugin/bin/amp.js";
 import { addChanges, inUse, isAlive, isEmptyHome, leadsBack, setsOnlyALevel } from "../com.awot.element-iv.sdPlugin/bin/home.js";
 import { FlightRecorder } from "../com.awot.element-iv.sdPlugin/bin/recorder.js";
 import { RETRY_PAUSES_MS, Store } from "../com.awot.element-iv.sdPlugin/bin/store.js";
+import { MODES_PAGE, MODES_PROFILE, MODES_PROFILE_NAME } from "../com.awot.element-iv.sdPlugin/bin/modes-page.js";
 import { nextStep, parseTarget, preview } from "../com.awot.element-iv.sdPlugin/bin/volume.js";
+import { buildProfile, NO_PAGE, PAGE_ID, PLUS_MODEL, PROFILE_ID, unzip } from "./make-profile.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
@@ -334,6 +336,48 @@ const quiet = { debug() {}, info() {}, warn() {}, error() {} };
   assert.equal(leadsBack(twoAgain, fromTwo, change(atTwo, {}, { Headphone: { level: -33 } }), partsOf), true);
   assert.equal(leadsBack({ ...twoAgain, target: -41 }, fromTwo, change(atTwo, {}, { Headphone: { level: -33 } }), partsOf), false, "another level: another mode");
   console.log("ok  home: the last mode's own level is kept apart, and a press leads back only when it would find nothing to set");
+}
+
+// ---- modes-page.js and the profile it comes in ------------------------------------
+{
+  const pluginDir = path.resolve(import.meta.dirname, "../com.awot.element-iv.sdPlugin");
+  const manifest = JSON.parse((await readFile(path.join(pluginDir, "manifest.json"), "utf8")).replace(/^\uFEFF/, ""));
+  // The manifest lists the profile by the name the Modes key asks for, and the file is there.
+  assert.deepEqual(manifest.Profiles, [{ Name: MODES_PROFILE, DeviceType: 7, Readonly: false, DontAutoSwitchWhenInstalled: false, AutoInstall: false }]);
+  const { file, bytes } = await buildProfile(pluginDir);
+  assert.equal(file, path.join(pluginDir, `${MODES_PROFILE}.streamDeckProfile`));
+  assert.equal(Buffer.compare(await readFile(file), bytes), 0, "the profile file is what make-profile.mjs writes now: run node test/make-profile.mjs");
+  assert.ok((await stat(path.join(pluginDir, "imgs/actions/page/modes-titled.png"))).isFile());
+
+  // The layout of a Stream Deck 7 export, in its order: without package.json and Profiles/ the app makes an empty page.
+  const files = unzip(bytes);
+  const root = `Profiles/${PROFILE_ID.toUpperCase()}.sdProfile`;
+  const page = `${root}/Profiles/${PAGE_ID.toUpperCase()}`;
+  assert.deepEqual([...files.keys()], ["package.json", "Profiles/", `${root}/`, `${root}/manifest.json`, `${root}/Profiles/`, `${page}/`, `${page}/Images/`, `${page}/manifest.json`]);
+  const read = (name) => JSON.parse(files.get(name).toString("utf8"));
+  const pkg = read("package.json");
+  assert.deepEqual([pkg.DeviceModel, pkg.FormatVersion, pkg.RequiredPlugins], [PLUS_MODEL, 1, [manifest.UUID]]);
+  const top = read(`${root}/manifest.json`);
+  assert.deepEqual(top, { Device: { Model: PLUS_MODEL, UUID: "" }, Name: MODES_PROFILE_NAME, Pages: { Current: NO_PAGE, Default: PAGE_ID, Pages: [PAGE_ID] }, Version: "3.0" });
+  const [keypad, encoder] = read(`${page}/manifest.json`).Controllers;
+  assert.deepEqual([keypad.Type, encoder.Type], ["Keypad", "Encoder"]);
+  const placed = { keys: keypad.Actions, dials: encoder.Actions };
+  const actionIds = new Set();
+  for (const [group, specs] of Object.entries(MODES_PAGE)) {
+    assert.deepEqual(Object.keys(placed[group]), Object.keys(specs), group);
+    for (const [at, spec] of Object.entries(specs)) {
+      const a = placed[group][at];
+      const inManifest = manifest.Actions.find((m) => m.UUID === a.UUID);
+      assert.ok(inManifest, `${a.UUID}: an action of the plugin`);
+      assert.ok(inManifest.Controllers.includes(group === "keys" ? "Keypad" : "Encoder"), `${a.UUID} fits where it is`);
+      assert.deepEqual([a.UUID, a.Name, a.Settings, a.Plugin], [spec.action, inManifest.Name, spec.settings, { Name: manifest.Name, UUID: manifest.UUID, Version: manifest.Version }]);
+      assert.match(a.ActionID, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      actionIds.add(a.ActionID);
+    }
+  }
+  assert.equal(actionIds.size, 2, "every action has an id of its own");
+  assert.deepEqual(placed.keys["0,0"].Settings, { to: "back", title: "Back" }, "Back at the top left");
+  console.log("ok  modes page: listed in the manifest, written in the layout of a Stream Deck export, up to date");
 }
 
 console.log("\nall unit checks passed");

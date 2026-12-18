@@ -654,6 +654,61 @@ check("mode: without the user's own picture the key falls back to its symbol, no
   assert.equal(deck.alerts(key), 1);
 });
 
+// ---- Modes Page key ----------------------------------------------------------------
+
+check("page: Modes opens the Modes page that comes with the plugin, and Back goes back", async ({ deck }) => {
+  const { MODES_PROFILE } = await import(pathToFileURL(path.join(PLUGIN, "bin/modes-page.js")));
+  const manifest = JSON.parse(await readFile(path.join(PLUGIN, "manifest.json"), "utf8"));
+  assert.deepEqual(manifest.Profiles.map((p) => p.Name), [MODES_PROFILE], "it asks for the profile the plugin brings");
+  await stat(path.join(PLUGIN, `${MODES_PROFILE}.streamDeckProfile`));
+  await deck.launch();
+  const switched = (from) => deck.waitFor((m) => m.event === "switchToProfile", 2000, "a change of profile", from);
+
+  const modes = deck.show("page");
+  await deck.until(() => deck.title(modes) === "Modes" && image(modes, undefined), 2000, "the Modes key");
+  assert.equal(image(modes, undefined), await picture("page/modes-titled@2x.png"));
+  await deck.until(() => modes.last("setSettings")?.payload.title === "Modes", 2000, "its title kept as a setting");
+  let from = deck.sent.length;
+  modes.keyDown();
+  let m = await switched(from);
+  assert.deepEqual([m.device, m.payload], ["rig-streamdeck-plus", { profile: MODES_PROFILE }]);
+
+  const back = deck.show("page", { settings: { to: "back", title: "Back" }, column: 1 });
+  await deck.until(() => deck.title(back) === "Back" && image(back, undefined), 2000, "the Back key");
+  assert.equal(image(back, undefined), await picture("page/back-titled@2x.png"));
+  from = deck.sent.length;
+  back.keyDown();
+  m = await switched(from);
+  assert.deepEqual([m.device, m.payload], ["rig-streamdeck-plus", {}], "no profile named: the one before");
+  assert.equal(back.last("setSettings"), undefined, "a key that has its title is left as it is");
+  assert.equal(deck.alerts(modes) + deck.alerts(back), 0);
+});
+
+check("page: the title follows what the key does, and every Look is drawn", async ({ deck }) => {
+  await deck.launch();
+  // Turned into Back, a key still called Modes is called Back, on the key and in the panel.
+  const turned = deck.show("page", { settings: { to: "back", title: "Modes" } });
+  await deck.until(() => deck.title(turned) === "Back", 2000, "the title Back");
+  await deck.until(() => turned.last("setSettings")?.payload.title === "Back", 2000, "the setting Back");
+  const own = path.join(PLUGIN, "imgs/actions/mode/pc/active@2x.png"); // any picture of the user's
+  const seen = new Set();
+  for (const [i, to] of ["modes", "back"].entries()) {
+    for (const title of ["", "Title", "Movie night"]) {
+      for (const background of ["tile", "black", "color", "own"]) {
+        if (background === "own" && title) continue; // the user's picture does not change with the title
+        const settings = { to, title, background, bgColor: "#2050a0", img0: own };
+        const key = deck.show("page", { settings, context: `${to}-${title}-${background}`, column: 1 + i });
+        await deck.until(() => image(key, undefined), 2000, `${to}, ${title || "no title"}, ${background}`);
+        seen.add(image(key, undefined));
+        assert.equal(deck.title(key), title.replace(" ", "\n"), "the user's title, as it is");
+        assert.equal(key.last("setSettings"), undefined, "nothing to correct");
+        assert.equal(deck.alerts(key), 0);
+      }
+    }
+  }
+  assert.equal(seen.size, 2 * 3 * 3 + 1, "no two of them look the same, the user's own picture being one and the same");
+});
+
 check("dial: press, tap and long touch do what the panel says, and the app is told", async ({ sim, deck }) => {
   sim.volume.Headphone = -20;
   await deck.launch();

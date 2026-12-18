@@ -2,7 +2,7 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "com.awot.element-iv",
   "Name": "Element IV",
-  "Version": "1.10.1.0",
+  "Version": "1.11.0.0",
   "Author": "Awot",
   "Description": "Control a JDS Labs Element IV from Stream Deck: volume dial with mute, headphones/speakers switch, input, loudness, crossfeed, DAC filter, LED, EQ profiles, one-press modes, plus raw JSON commands.",
   "Category": "Element IV",
@@ -295,6 +295,24 @@
       ]
     },
     {
+      "Name": "Modes Page",
+      "UUID": "com.awot.element-iv.page",
+      "Icon": "imgs/actions/page/icon",
+      "Tooltip": "Opens the Modes page that comes with the plugin, a page for your Mode keys. On that page, set to Back, it returns to the page you came from.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "PropertyInspectorPath": "ui/key.html",
+      "States": [
+        {
+          "Image": "imgs/actions/page/modes-titled",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ]
+    },
+    {
       "Name": "Set Volume",
       "UUID": "com.awot.element-iv.set-volume",
       "Icon": "imgs/actions/set-volume/icon",
@@ -326,6 +344,15 @@
           "TitleAlignment": "bottom"
         }
       ]
+    }
+  ],
+  "Profiles": [
+    {
+      "Name": "profiles/Element IV Modes",
+      "DeviceType": 7,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": false,
+      "AutoInstall": false
     }
   ]
 }

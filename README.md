@@ -22,6 +22,7 @@ What is new in each version is in [CHANGELOG.md](CHANGELOG.md); how the plugin w
 | **EQ Profile** | Key | Activates an EQ profile stored *on the device* (Core → save a preset to the Element IV). Shows the profile name and lights up amber while it is active. |
 | **Mode** | Key | Input, output, EQ profile and volume in one press, e.g. *Game* = optical + headphones + an EQ at −45 dB. It can also switch loudness, crossfeed and the LED on or off, e.g. *Night* = speakers at −45 dB with loudness on and the LED off. Each Mode key has its own symbol: Game Mode, Music, PC, Movies or Night (plain tiles until you pick one). Without a title the symbol fills the key; type a title in the key's settings and the symbol makes room for it, for up to two lines of ten letters. Whatever you leave open stays as it is. The order is the safe one: the output is turned down before it goes live, and up only at the very end; headphones without a level come on at −40 dB or lower. Lights up while the amp is set that way (the level does not count, that is the dial's business; a mode that sets nothing but a level is lit while the output is at that level). **Press a lit Mode key again to go back** to how the amp was set before modes were picked, see below. |
 | **Set Volume** | Key | Jumps to an exact level, e.g. −45 dB before plugging in IEMs. Moves in ≤10 dB steps and never goes above 0 dB; `45` without the minus sign is read as −45. Shows its level unless you give it a title. |
+| **Modes Page** | Key | Opens the **Modes page**, a page for your Mode keys that comes with the plugin (Stream Deck +). Set to *Goes back* in its settings, it returns to the page you came from: the Modes page has one of those at the top left. Titled *Modes* or *Back* until you type a title of your own; clear the title for a larger symbol. See below. |
 | **Send JSON** | Key | Sends any command from the protocol doc. The reply lands in `last-response.json` inside the plugin folder. Leave the box empty to send `Describe`, which dumps every setting the device exposes. |
 
 In a **Multi Action**, every key with states does what you pick for that step (*Output: Headphones*, *Mute: Muted* …) instead of toggling, and the steps run strictly one after the other. A Mode step sets its mode every time it runs; it never goes back.
@@ -49,6 +50,12 @@ Every key has a **Look → Background** setting on its panel: the plugin's own k
 
 The strip and the keys react at once, before the amp has answered, and are then corrected by what the amp says. A press that works shows nothing extra (the key's own state is the confirmation); a press that fails puts the key back to what it was, with the Stream Deck app's warning triangle on it, and the reason is in the log.
 
+### The Modes page
+
+Mode keys can have a page of their own, without a Stream Deck folder: put a **Modes Page** key where your folder was. The first time you press it, Stream Deck asks whether to add the profile *Element IV Modes* that comes with the plugin, and then shows it. It has a Back key at the top left and the Volume dial on the first dial; the other seven keys are free for your Mode keys. The easiest way to move them is to open your folder, copy each Mode key (right-click → Copy) and paste it on the Modes page.
+
+The page is a profile like any other, listed in the Stream Deck app's settings under Profiles, and what you put on it stays yours. A folder would do the same job, but the Stream Deck app draws a folder's key itself, so it cannot have the plugin's look; the Modes Page key has every *Look* option the other keys have. To start the page again from scratch, delete *Element IV Modes* under Profiles and press the Modes Page key: Stream Deck offers to add it again.
+
 ### Keeping the deck up to date
 
 The amp doesn't report changes made on its own knob or in JDS Labs Core, so the deck can fall behind. To catch up:
@@ -61,7 +68,7 @@ Falling behind is only ever a matter of display. Before the first tick of a turn
 
 ### What the keys look like
 
-Keys are matte black with a soft lift, like the Element's chassis. A key turns **amber** (the colour of the Element's volume ring) when what it controls is live or on: the active output, the active input, loudness, crossfeed, the LED, the active EQ profile, the mode in use. **Red** is muted. The optical input is **teal** with the red light you see in a real TOSLINK port. The picture on a key is drawn from the device's state, so Headphones/Speakers, USB/Optical, LED on/off and the three DAC filters each have their own image; the action list in the Stream Deck app shows the same tiles, so what you drag onto a key is what the key shows. Output, Input, Mute and LED carry no words: the picture and the colour say it. Nor does a Mode key, unless you give it a title.
+Keys are matte black with a soft lift, like the Element's chassis. A key turns **amber** (the colour of the Element's volume ring) when what it controls is live or on: the active output, the active input, loudness, crossfeed, the LED, the active EQ profile, the mode in use. **Red** is muted. The optical input is **teal** with the red light you see in a real TOSLINK port. The picture on a key is drawn from the device's state, so Headphones/Speakers, USB/Optical, LED on/off and the three DAC filters each have their own image; the action list in the Stream Deck app shows the same tiles, so what you drag onto a key is what the key shows. Output, Input, Mute and LED carry no words: the picture and the colour say it. Nor does a Mode key, unless you give it a title. The Modes Page key is a dark tile with sliders (Back: an arrow) and is never lit, since it opens a page and has no state.
 
 The first time the plugin runs with the device, and after a firmware update, it performs a short self-test (a few seconds; the sound mutes for about half a second) to learn how this firmware wants settings written. It remembers the result, together with what else has to outlive a restart: the output offset you had before muting, your LED mode, the names of the EQ profiles. All of that is kept in the Stream Deck app's settings for the plugin, so it survives an update of the plugin, and in `state.json` in the plugin folder.
 
@@ -92,6 +99,7 @@ How the wire protocol actually works (also not in the doc): the firmware collect
 3. Drag **Volume** onto a dial. In the settings panel, leave COM port on *Auto-detect* (the Element IV is picked by its USB ID; the entry shows a ✓). Turn the dial: the strip shows the current volume.
 4. Drag **EQ Profile** onto a key, pick a profile from the dropdown (it reads the list from the device). One key per profile.
 5. Optional: a **Mode** key per way you use the amp. Pick a symbol, what it should set and, if you want one, a title.
+6. Optional: a **Modes Page** key, to keep the Mode keys on a page of their own (see *The Modes page*).
 
 Your keys, dials and their settings belong to the Stream Deck app's profiles and survive an update of the plugin; so does what the plugin has learned about your amp.
 
@@ -133,6 +141,7 @@ Everything is plain JavaScript (no build step). In `bin/`:
 | `plugin.js` | The actions: deck events in, painted keys and strip out. |
 | `volume.js`, `settings.js`, `selftest.js`, `store.js`, `recorder.js` | Volume arithmetic, the settings tree, the self-test, the restart memory, the log's flight recorder. |
 | `key-image.js`, `strip-background.js`, `app-profiles.js`, `raster.js` | Key looks and strip backgrounds. |
+| `modes-page.js` | What is on the Modes page. `node test/make-profile.mjs` writes it to `profiles/Element IV Modes.streamDeckProfile`, in the layout of a profile exported from the Stream Deck app; `node test/make-profile.mjs --check` says whether that file is up to date (the unit checks fail if it is not). |
 
 The settings panels are in `ui/`. Their component library is bundled, so they work without internet: `ui/sdpi-components.js` is [sdpi-components](https://sdpi-components.dev) 3.0.2, MIT licence, © Corsair Memory Inc. and contributors.
 
@@ -142,7 +151,7 @@ Tests, all against simulated hardware:
 node test/e2e.mjs        the real plugin process between a mock Stream Deck app and a simulated Element IV (about 80 s)
 node test/soak.mjs 600   random use and random trouble, checking the safety rules at every command
 node test/simulate.mjs   the protocol layer alone, including the framing probe and the self-test
-node test/units.mjs      volume arithmetic, queue and claims, restart memory, flight recorder
+node test/units.mjs      volume arithmetic, queue and claims, restart memory, flight recorder, the Modes page profile
 node test/looks.mjs      backgrounds and key images
 cd com.awot.element-iv.sdPlugin && ELEMENT_IV_NO_CONNECT=1 node ../test/uac.mjs     the UAC2 pin
 ```

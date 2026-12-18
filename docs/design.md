@@ -99,6 +99,16 @@ A mode could be set and never left: the only way out was another mode. Now a pre
 
 Two things followed from it. A mode that is nothing but a level had no state to be lit by and was never lit; it is now in use while the live output is at its level, which is also what tells a second press from a first. And writing the way back showed a fault in the way there: input and output are in the same group of settings, and firmware that resets what a write leaves out is sent the whole group as it was read. Two such writes from one reading, and the second takes back the first, so a mode with both ended on the old input. The group is read again in between (`reread`), on that firmware only.
 
+### 9. The Modes page is a profile that comes with the plugin, not a folder
+
+Mode keys pile up, and the natural place for them is a page of their own. A Stream Deck folder is that, but the app draws a folder's key: a picture can be set on it by hand, and that is all. None of the *Look* options, no title placement, nothing the plugin can draw. So the key that opens the page has to be one of the plugin's actions, and an action can open a page in one way only: `switchToProfile`, which reaches nothing but the profiles the plugin brings along (the manifest's `Profiles`). With no profile named it goes back to the one before, which is what the Back key on the page does. One action, *Modes Page*, does both, set by a choice in its panel.
+
+The profile is written by `test/make-profile.mjs` from `bin/modes-page.js` rather than exported by hand from the app, so the page is in the code and reviewed with it. It copies the layout of real exports byte for byte where it counts: a `package.json` at the root and the profile inside a `Profiles/` folder. The LG C6 plugin learned that the hard way: without them, the app accepts the file and shows an empty page.
+
+*What may never change.* The app adds a bundled profile once, under its name, and from then on the page is the user's. Its name (`profiles/Element IV Modes`) and its ids stay as they are, so that an update never offers a second, empty Modes page. A different page would need a new name.
+
+*The title is a setting.* For the same reason as on the Mode key (see the questions below): the size of the symbol depends on it. Unlike the Mode key it starts as a word, *Modes* or *Back*, written into the settings when the key first appears, so the panel shows it and clearing it means no title. Turning a key from one into the other swaps that word, and leaves a title of the user's own alone.
+
 ## How it is tested
 
 There is no amp in a test run, so the tests build one. `test/rig/` starts the **real plugin process** with the real Stream Deck SDK and puts it between a mock of the Stream Deck app (a WebSocket server that plays events and records what the plugin draws) and a simulated Element IV that frames, buffers and answers like the firmware. Only the operating system's serial driver is replaced; the stream class above it is the original, because that is where the "callback that never comes" lives.

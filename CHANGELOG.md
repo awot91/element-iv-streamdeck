@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.11.0
+
+- **New: a Modes page, and a Modes Page key that opens it.** The page comes with the plugin as a Stream Deck profile, *Element IV Modes*, for your Mode keys: a Back key at the top left and the Volume dial, with seven keys left free. A Stream Deck folder does the same job, but the app draws a folder's key itself, so it could not have the plugin's look. The Modes Page key is the plugin's own: a dark tile with sliders, titled *Modes*, with every *Look → Background* option the other keys have (on black, on the app's background, on a colour, on a picture, or a picture of your own).
+  - The first press asks Stream Deck to add the profile and then opens it. Put your Mode keys on it, for instance by copying them from your folder and pasting them there.
+  - Back is the same action, set to *Goes back* in its settings. It returns to the profile you came from.
+  - The title is a setting of the key, as on Mode keys: type your own, or clear it for a larger symbol. A key turned from Modes into Back (or the other way) changes its title with it, unless you gave it one of your own.
+  - The Modes page is for the Stream Deck + only.
+
 ## 1.10.1
 
 - **A write that Windows refuses for a moment is tried again.** The plugin keeps a few facts in a file of its own: the offset under a mute, your LED mode, what there is to go back to from a mode. Windows does not let a file be replaced while another program has it open, a virus scanner for one, and the write then failed. Nothing was lost by that, because the same facts also go to the Stream Deck app's settings, but the file stayed behind until the next write. The write is now tried again a few times, all within half a second.

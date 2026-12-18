@@ -134,6 +134,24 @@
       </div>
     </div>
 
+    <!-- ===== Modes Page ===== -->
+    <div data-for="page" hidden>
+      <sdpi-item label="This key">
+        <sdpi-select setting="to" placeholder="Opens the Modes page (default)">
+          <option value="modes">Opens the Modes page</option>
+          <option value="back">Goes back</option>
+        </sdpi-select>
+      </sdpi-item>
+      <sdpi-item label="Title">
+        <sdpi-textfield setting="title" placeholder="No title, full-size symbol" maxlength="21"></sdpi-textfield>
+      </sdpi-item>
+      <div class="note">
+        The Modes page comes with the plugin: a page of its own for your Mode keys, with the Volume dial (Stream Deck +).
+        The first press asks Stream Deck to add it; then put your Mode keys on it, for instance by copying them from a
+        folder and pasting them there. On the page, the key at the top left goes back to the page you came from.
+      </div>
+    </div>
+
     <!-- ===== Send JSON ===== -->
     <div data-for="send-json" hidden>
       <sdpi-item label="JSON command">
@@ -197,6 +215,7 @@
         led: ["LED on", "LED off"],
         profile: ["Profile inactive", "Profile active"],
         scene: ["Mode not in use", "Mode in use"],
+        page: ["Key"],
         "set-volume": ["Key"],
         "send-json": ["Key"],
       };
