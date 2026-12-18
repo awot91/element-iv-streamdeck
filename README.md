@@ -163,3 +163,13 @@ On GitHub, `.github/workflows/ci.yml` runs all of these except the soak test for
 The icons are cut from the supplied artwork `test/icons-source.jpg` (`test/icons-source-modes.jpg` for the Mode keys, `test/icons-source-plugin.jpg` for the plugin icon) by `python3 test/extract-icons.py com.awot.element-iv.sdPlugin`: it finds the tile grid itself (four rows of 5, 6, 5 and 5 tiles in the order listed in the script; two rows of five on the Mode sheet), crops each tile with its glow, makes the sheet background around it transparent and paints over any label or heading text caught in that margin (a smooth fill from the glow around it); nothing is redrawn, with one exception: the four tiles a Mode key shows until you pick a symbol are drawn by the script. `docs/keys.png` in the README is assembled from all these images by `test/keys-sheet.py`. The same tiles become the action-list icons, and each symbol is lifted off its tile once more for the key-background options. On the keys with a label the drawing alone (waveform, faders…) is scaled to 72 % and lifted so its centre sits at 44 % of the tile's height; the tile is filled in behind it from its own surrounding fill, and the tile itself, its glow and colour stay full size. This keeps the label, which the plugin draws on the lower part of the key, clear of the drawing. Output, Input, Mute and LED have no label, so their tiles are used exactly as drawn on the sheet, full size (`NO_LABEL` in the script; `label: ""` in `plugin.js`). A Mode key has three versions of each tile, for no title, one line and two lines (smaller again, and higher), and the plugin picks one by the title. Loudness and Crossfeed carry a one-line label with no "on"/"off": the tile's colour already says which it is. The plugin's own icon (marketplace and category icon) is the last tile of a second sheet, `test/icons-source-plugin.jpg`; the script uses only that tile of it.
 
 To add a toggle for another setting: look up its path in a `Describe` dump (an empty **Send JSON** key writes one), add an entry to `settingKeys` in `plugin.js`, an action to `manifest.json` and its states to `ui/key.html`.
+
+## How it was built
+
+I used an AI coding assistant to help build this project.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The bundled sdpi-components library keeps its own MIT licence, in `com.awot.element-iv.sdPlugin/ui/sdpi-components-LICENSE.md`.
+
+This is an independent project, not affiliated with or endorsed by JDS Labs or Elgato.
